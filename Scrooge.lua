@@ -752,7 +752,7 @@ local function createList(parent, kind, emptyText)
   local list = { kind = kind, rows = {} }
   local x = 0
   for _, c in ipairs(COLS) do
-    if c.key ~= "left" or kind ~= "buyout" then
+    if not ((c.key == "left" and kind == "buyout") or (c.key == "roi" and kind == "bid")) then
     local fs = parent:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x + 2, 0)
     fs:SetWidth(c.w)
@@ -809,7 +809,7 @@ local function getRow(list, i)
   row.cols = {}
   local x = 0
   for _, c in ipairs(COLS) do
-    if c.key ~= "left" or list.kind ~= "buyout" then
+    if not ((c.key == "left" and list.kind == "buyout") or (c.key == "roi" and list.kind == "bid")) then
     local fs = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     fs:SetPoint("LEFT", row, "LEFT", x + 2, 0)
     fs:SetWidth(c.w - 4)
@@ -852,7 +852,7 @@ local function refreshList(list)
     row.cols.price:SetText(coin(d.price))
     row.cols.vendor:SetText(coin(d.vendorEach))
     row.cols.profit:SetText(coin(d.profit))
-    row.cols.roi:SetText(coin(math.floor(d.profit / (d.price * (d.commodity and 1 or d.qty)) * 10000)))
+    if row.cols.roi then row.cols.roi:SetText(coin(math.floor(d.profit / (d.price * (d.commodity and 1 or d.qty)) * 10000))) end
     if row.cols.left then row.cols.left:SetText(d.timeLeft or "") end
     if list.selected == d then row.sel:Show() else row.sel:Hide() end
     row:Show()
@@ -981,7 +981,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.4.2 loaded. Type /scrooge.")
+    print("Scrooge 0.4.3 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
