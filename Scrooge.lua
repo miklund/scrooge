@@ -752,12 +752,14 @@ local function createList(parent, kind, emptyText)
   local list = { kind = kind, rows = {} }
   local x = 0
   for _, c in ipairs(COLS) do
+    if c.key ~= "left" or kind ~= "buyout" then
     local fs = parent:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x + 2, 0)
     fs:SetWidth(c.w)
     fs:SetJustifyH("LEFT")
     fs:SetText(c.label)
     x = x + c.w
+    end
   end
   local sf = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
   sf:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -20)
@@ -807,6 +809,7 @@ local function getRow(list, i)
   row.cols = {}
   local x = 0
   for _, c in ipairs(COLS) do
+    if c.key ~= "left" or list.kind ~= "buyout" then
     local fs = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     fs:SetPoint("LEFT", row, "LEFT", x + 2, 0)
     fs:SetWidth(c.w - 4)
@@ -814,6 +817,7 @@ local function getRow(list, i)
     if fs.SetWordWrap then fs:SetWordWrap(false) end
     row.cols[c.key] = fs
     x = x + c.w
+    end
   end
   row:SetScript("OnEnter", function(self)
     local d = self.data
@@ -849,7 +853,7 @@ local function refreshList(list)
     row.cols.vendor:SetText(coin(d.vendorEach))
     row.cols.profit:SetText(coin(d.profit))
     row.cols.roi:SetText(coin(math.floor(d.profit / (d.price * (d.commodity and 1 or d.qty)) * 10000)))
-    row.cols.left:SetText(d.timeLeft or "")
+    if row.cols.left then row.cols.left:SetText(d.timeLeft or "") end
     if list.selected == d then row.sel:Show() else row.sel:Hide() end
     row:Show()
   end
@@ -977,7 +981,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.4.1 loaded. Type /scrooge.")
+    print("Scrooge 0.4.2 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
