@@ -167,3 +167,5 @@ The auction house only accepts purchases triggered directly by a click. So **Buy
 Buying a bulk row during a scan pauses the scan automatically and resumes it once the purchase finishes.
 
 Click the "Total profit" or "Per 1g spent" header to sort by it: first click ascending, second click descending.
+
+The **Commodities only** checkbox limits a scan to bulk items (no per-auction searches), which makes it much faster. The setting is remembered.

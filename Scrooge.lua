@@ -363,7 +363,9 @@ local function buildQueue()
             price = unit, vendorEach = vendor, profit = vendor - unit, timeLeft = "-" })
         end
       else
-        queue[#queue + 1] = { key = key, id = id, vendor = vendor, ratio = (r.minPrice or 0) / vendor }
+        if not (ScroogeDB and ScroogeDB.commoditiesOnly) then
+          queue[#queue + 1] = { key = key, id = id, vendor = vendor, ratio = (r.minPrice or 0) / vendor }
+        end
       end
     else
       ds.skipped = ds.skipped + 1
@@ -961,7 +963,15 @@ local function buildUI()
   ui.pauseBtn = pauseBtn
   ui.status = f:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
   ui.status:SetPoint("TOPLEFT", f, "TOPLEFT", 270, -44)
-  ui.status:SetWidth(400)
+  ui.status:SetWidth(290)
+  local cb = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+  cb:SetSize(24, 24)
+  cb:SetPoint("TOPLEFT", f, "TOPLEFT", 570, -36)
+  cb:SetChecked(ScroogeDB and ScroogeDB.commoditiesOnly or false)
+  cb:SetScript("OnClick", function(self) ScroogeDB.commoditiesOnly = self:GetChecked() and true or false end)
+  local cbt = f:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  cbt:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+  cbt:SetText("Commodities only")
   ui.status:SetJustifyH("LEFT")
   ui.status:SetText("Open the auction house and press Scan AH.")
 
@@ -1017,7 +1027,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.4.6 loaded. Type /scrooge.")
+    print("Scrooge 0.4.7 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
