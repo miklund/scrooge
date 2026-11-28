@@ -644,8 +644,10 @@ local function buyDeal(kind, d, all)
     if not throttleReady() then print("Scrooge: auction house is busy, try again in a second"); return end
     local qty = 1
     if all then
-      qty = math.min(d.available or 1, math.floor((GetMoney() or 0) / math.max(1, d.price)))
-      if qty < 1 then print("Scrooge: not enough money"); return end
+      ds.commodity = { kind = kind, d = d, sentAt = GetTime(), stage = "search" }
+      print("Scrooge: checking how many " .. name .. " are below the vendor price...")
+      sendSearch(C_AuctionHouse.MakeItemKey(d.itemId))
+      return
     end
     ds.commodity = { kind = kind, d = d, sentAt = GetTime(), qty = qty }
     print("Scrooge: requesting price for " .. qty .. " x " .. name .. "...")
@@ -693,9 +695,37 @@ local function onRecheckResults(key)
   removeDeal(p.kind, d)
 end
 
+local function onCommoditySearch(id)
+  local c = ds.commodity
+  if not c or c.stage ~= "search" or c.d.itemId ~= id then return end
+  local d = c.d
+  local money = GetMoney() or 0
+  local qty, spent = 0, 0
+  local n = C_AuctionHouse.GetNumCommoditySearchResults(id) or 0
+  for i = 1, n do
+    local r = C_AuctionHouse.GetCommoditySearchResultInfo(id, i)
+    if not r or r.unitPrice >= d.vendorEach then break end
+    local q = r.quantity or 0
+    local affordable = math.floor((money - spent) / math.max(1, r.unitPrice))
+    if affordable < q then q = affordable end
+    qty, spent = qty + q, spent + q * r.unitPrice
+    if q < (r.quantity or 0) then break end
+  end
+  if qty < 1 then
+    print("Scrooge: nothing left below the vendor price (or not enough money)")
+    removeDeal(c.kind, d)
+    ds.commodity = nil
+    return
+  end
+  d.available = qty
+  c.stage, c.qty, c.sentAt = nil, qty, GetTime()
+  print("Scrooge: requesting price for " .. qty .. " x " .. rowName(d) .. "...")
+  C_AuctionHouse.StartCommoditiesPurchase(id, qty)
+end
+
 local function onCommodityPrice(unitPrice, totalPrice)
   local c = ds.commodity
-  if not c then return end
+  if not c or c.stage then return end
   local d = c.d
   if unitPrice >= d.vendorEach then
     print("Scrooge: price is now " .. coin(unitPrice) .. ", no longer below vendor price. Cancelled.")
@@ -947,7 +977,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.4.0 loaded. Type /scrooge.")
+    print("Scrooge 0.4.1 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
@@ -964,6 +994,10 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     print("Scrooge: no price available for " .. rowName(ds.commodity.d) .. " (sold out?), removed")
     removeDeal(ds.commodity.kind, ds.commodity.d)
     ds.commodity = nil
+  end
+  if e == "COMMODITY_SEARCH_RESULTS_UPDATED" and ds.commodity then
+    local ok, err = pcall(onCommoditySearch, a1)
+    if not ok then log("ERROR: " .. tostring(err)); ds.commodity = nil end
   end
   if e == "UI_ERROR_MESSAGE" and a2 and GetTime() - (lastPlace or 0) < 5 then print("Scrooge: server says: " .. tostring(a2)) end
   if e == "ITEM_SEARCH_RESULTS_UPDATED" and pendingBuy then
