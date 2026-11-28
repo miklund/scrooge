@@ -637,11 +637,16 @@ local function buyDeal(kind, d, all)
   if not ahOpen() then print("Scrooge: open the auction house first"); return end
   local name = rowName(d)
   if d.commodity then
-    if ds.active and not ds.paused then print("Scrooge: pause the scan first"); return end
+    if ds.active and not ds.paused then
+      ds.paused, ds.autoPaused = true, true
+      if ui.pauseBtn then ui.pauseBtn:SetText("Resume") end
+    end
+    if ds.active and ds.cur then print("Scrooge: pausing the scan, click again in a second"); return end
     if ds.commodity then print("Scrooge: still waiting for the previous purchase"); return end
     if not throttleReady() then print("Scrooge: auction house is busy, try again in a second"); return end
     local qty = 1
     if all and d.buyAllQty then
+      ds.waitBuyAll = nil
       local q = d.buyAllQty
       d.buyAllQty = nil
       ds.commodity = { kind = kind, d = d, sentAt = GetTime(), qty = q }
@@ -725,6 +730,7 @@ local function onCommoditySearch(id)
   end
   d.available = qty
   d.buyAllQty = qty
+  ds.waitBuyAll = true
   ds.commodity = nil
   print("Scrooge: " .. qty .. " x " .. rowName(d) .. " are below vendor (about " .. coin(spent) .. "). Click Buy all again to buy them.")
   ui.dirty = true
@@ -923,6 +929,7 @@ local function buildUI()
     if not ds.active then return end
     if ds.paused and not ahOpen() then setStatus("Open the auction house to resume."); return end
     ds.paused = not ds.paused
+    ds.autoPaused, ds.waitBuyAll = nil, nil
     pauseBtn:SetText(ds.paused and "Resume" or "Pause")
     if ds.paused then setStatus("Paused. Buy what you want, then press Resume.") end
   end, f, 70)
@@ -988,7 +995,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.4.4 loaded. Type /scrooge.")
+    print("Scrooge 0.4.5 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
@@ -1052,6 +1059,10 @@ end)
 
 ev:SetScript("OnUpdate", function()
   onUpdate()
+  if ds.autoPaused and ds.active and not ds.commodity and not ds.waitBuyAll and ahOpen() then
+    ds.autoPaused, ds.paused = nil, false
+    if ui.pauseBtn then ui.pauseBtn:SetText("Pause") end
+  end
   if ds.commodity and GetTime() - ds.commodity.sentAt > 6 then
     print("Scrooge: no reply from the auction house for " .. rowName(ds.commodity.d) .. ", purchase abandoned")
     pcall(C_AuctionHouse.CancelCommoditiesPurchase)
