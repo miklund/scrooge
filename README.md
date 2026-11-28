@@ -165,3 +165,5 @@ Deals are sorted by return on the gold spent (profit divided by what the purchas
 The auction house only accepts purchases triggered directly by a click. So **Buy all** takes two clicks (first counts what is below vendor, second buys), and a row from an earlier AH visit needs one click to verify and another to buy.
 
 Buying a bulk row during a scan pauses the scan automatically and resumes it once the purchase finishes.
+
+Click the "Total profit" or "Per 1g spent" header to sort by it: first click ascending, second click descending.

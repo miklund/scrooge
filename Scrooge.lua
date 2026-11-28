@@ -287,11 +287,23 @@ local function addDeal(kind, row)
   ui.dirty = true
 end
 
+local sortKey, sortAsc
+
 local function sortDeals()
   local function cost(d) return d.price * (d.commodity and 1 or d.qty) end
   -- Best return per copper spent first; deals you cannot afford right now go last.
   local money = GetMoney and GetMoney() or math.huge
   local byProfit = function(a, b)
+    if sortKey then
+      local va, vb
+      if sortKey == "profit" then va, vb = a.profit, b.profit
+      else va, vb = a.profit / cost(a), b.profit / cost(b) end
+      if va ~= vb then
+        if sortAsc then return va < vb end
+        return va > vb
+      end
+      return a.seq < b.seq
+    end
     local aa, ab = cost(a) <= money, cost(b) <= money
     if aa ~= ab then return aa end
     local ra, rb = a.profit / cost(a), b.profit / cost(b)
@@ -771,6 +783,16 @@ local function createList(parent, kind, emptyText)
     fs:SetWidth(c.w)
     fs:SetJustifyH("LEFT")
     fs:SetText(c.label)
+    if c.key == "profit" or c.key == "roi" then
+      local hb = CreateFrame("Button", nil, parent)
+      hb:SetAllPoints(fs)
+      hb:SetScript("OnClick", function()
+        if sortKey == c.key then sortAsc = not sortAsc else sortKey, sortAsc = c.key, true end
+        ui.dirty = true
+      end)
+      hb:SetScript("OnEnter", function() fs:SetTextColor(1, 1, 1) end)
+      hb:SetScript("OnLeave", function() fs:SetTextColor(1, 0.82, 0) end)
+    end
     x = x + c.w
     end
   end
@@ -995,7 +1017,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.4.5 loaded. Type /scrooge.")
+    print("Scrooge 0.4.6 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
