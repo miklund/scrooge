@@ -619,13 +619,11 @@ local function searchInAH(d)
   if ok then print("Scrooge: searching for " .. name) else print("Scrooge: could not drive the auction house search for " .. name) end
 end
 
-local placeQueue = {}
-
 local function placeDeal(kind, d)
   local what, amount = "Buy out", d.price
   if kind == "bid" then what, amount = "Bid on", d.minBidNext or d.price end
   if not throttleReady() then
-    placeQueue[#placeQueue + 1] = { kind = kind, d = d }
+    print("Scrooge: auction house is busy, click again in a second")
     return
   end
   lastPlace = GetTime()
@@ -643,6 +641,14 @@ local function buyDeal(kind, d, all)
     if ds.commodity then print("Scrooge: still waiting for the previous purchase"); return end
     if not throttleReady() then print("Scrooge: auction house is busy, try again in a second"); return end
     local qty = 1
+    if all and d.buyAllQty then
+      local q = d.buyAllQty
+      d.buyAllQty = nil
+      ds.commodity = { kind = kind, d = d, sentAt = GetTime(), qty = q }
+      print("Scrooge: requesting price for " .. q .. " x " .. name .. "...")
+      C_AuctionHouse.StartCommoditiesPurchase(d.itemId, q)
+      return
+    end
     if all then
       ds.commodity = { kind = kind, d = d, sentAt = GetTime(), stage = "search" }
       print("Scrooge: checking how many " .. name .. " are below the vendor price...")
@@ -686,7 +692,7 @@ local function onRecheckResults(key)
       end
       if hit then
         d.auctionId, d.session = r.auctionID, ahSession
-        placeDeal(p.kind, d)
+        print("Scrooge: auction verified. Click Buyout/Bid again to place it.")
         return
       end
     end
@@ -718,9 +724,10 @@ local function onCommoditySearch(id)
     return
   end
   d.available = qty
-  c.stage, c.qty, c.sentAt = nil, qty, GetTime()
-  print("Scrooge: requesting price for " .. qty .. " x " .. rowName(d) .. "...")
-  C_AuctionHouse.StartCommoditiesPurchase(id, qty)
+  d.buyAllQty = qty
+  ds.commodity = nil
+  print("Scrooge: " .. qty .. " x " .. rowName(d) .. " are below vendor (about " .. coin(spent) .. "). Click Buy all again to buy them.")
+  ui.dirty = true
 end
 
 local function onCommodityPrice(unitPrice, totalPrice)
@@ -981,15 +988,14 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.4.3 loaded. Type /scrooge.")
+    print("Scrooge 0.4.4 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
     local p = lastPlaced
     lastPlaced = nil
-    print("Scrooge: the server dropped the purchase, retrying")
+    print("Scrooge: the server dropped the purchase, click again")
     table.insert(deals[p.kind], p.d)
-    placeQueue[#placeQueue + 1] = { kind = p.kind, d = p.d }
     ui.dirty = true
   elseif (e == "AUCTION_HOUSE_SHOW_NOTIFICATION" or e == "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" or e == "AUCTION_HOUSE_AUCTION_WON") and GetTime() - (lastPlace or 0) < 10 then
     print("Scrooge: auction house replied " .. e .. " " .. tostring(a1) .. " " .. tostring(a2))
@@ -1050,10 +1056,6 @@ ev:SetScript("OnUpdate", function()
     print("Scrooge: no reply from the auction house for " .. rowName(ds.commodity.d) .. ", purchase abandoned")
     pcall(C_AuctionHouse.CancelCommoditiesPurchase)
     ds.commodity = nil
-  end
-  if placeQueue[1] and throttleReady() then
-    local q = table.remove(placeQueue, 1)
-    placeDeal(q.kind, q.d)
   end
   if ds.active then
     local ok, err = pcall(dsTick)
