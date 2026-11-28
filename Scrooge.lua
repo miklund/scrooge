@@ -635,16 +635,21 @@ local function placeDeal(kind, d)
   print("Scrooge: " .. what:lower() .. " sent for " .. rowName(d) .. " x" .. d.qty .. " at " .. coin(amount))
 end
 
-local function buyDeal(kind, d)
+local function buyDeal(kind, d, all)
   if not ahOpen() then print("Scrooge: open the auction house first"); return end
   local name = rowName(d)
   if d.commodity then
     if ds.active and not ds.paused then print("Scrooge: pause the scan first"); return end
     if ds.commodity then print("Scrooge: still waiting for the previous purchase"); return end
     if not throttleReady() then print("Scrooge: auction house is busy, try again in a second"); return end
-    ds.commodity = { kind = kind, d = d, sentAt = GetTime() }
-    print("Scrooge: requesting price for " .. name .. "...")
-    C_AuctionHouse.StartCommoditiesPurchase(d.itemId, 1)
+    local qty = 1
+    if all then
+      qty = math.min(d.available or 1, math.floor((GetMoney() or 0) / math.max(1, d.price)))
+      if qty < 1 then print("Scrooge: not enough money"); return end
+    end
+    ds.commodity = { kind = kind, d = d, sentAt = GetTime(), qty = qty }
+    print("Scrooge: requesting price for " .. qty .. " x " .. name .. "...")
+    C_AuctionHouse.StartCommoditiesPurchase(d.itemId, qty)
     return
   end
   if not d.auctionId then print("Scrooge: no auction id for this row"); return end
@@ -699,7 +704,7 @@ local function onCommodityPrice(unitPrice, totalPrice)
     ds.commodity = nil
     return
   end
-  C_AuctionHouse.ConfirmCommoditiesPurchase(d.itemId, 1)
+  C_AuctionHouse.ConfirmCommoditiesPurchase(d.itemId, c.qty)
 end
 
 local function onCommodityDone(ok)
@@ -707,9 +712,9 @@ local function onCommodityDone(ok)
   if not c then return end
   ds.commodity = nil
   if ok then
-    c.d.available = (c.d.available or 1) - 1
+    c.d.available = (c.d.available or 1) - (c.qty or 1)
     if c.d.available <= 0 then removeDeal(c.kind, c.d) else ui.dirty = true end
-    print("Scrooge: bought 1 x " .. rowName(c.d))
+    print("Scrooge: bought " .. (c.qty or 1) .. " x " .. rowName(c.d))
   else print("Scrooge: purchase failed") end
 end
 
@@ -741,10 +746,15 @@ local function createList(parent, kind, emptyText)
   end
   mkBtn(kind == "buyout" and "Buyout" or "Bid", 0, 90, function(d) buyDeal(kind, d) end)
   mkBtn("Find in AH", 95, 90, searchInAH)
+  if kind == "buyout" then
+    mkBtn("Buy all", 265, 70, function(d)
+      if d.commodity then buyDeal(kind, d, true) else buyDeal(kind, d) end
+    end)
+  end
   mkBtn("Done", 190, 70, function(d) list.selected = nil; removeDeal(kind, d) end)
   local hint = parent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-  hint:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 270, 8)
-  hint:SetText("Click a row to select, shift-click to find it in the AH")
+  hint:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 345, 8)
+  hint:SetText("Select a row; shift-click finds it in the AH")
   local content = CreateFrame("Frame", nil, sf)
   content:SetWidth(630)
   content:SetHeight(1)
@@ -937,7 +947,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.3.6 loaded. Type /scrooge.")
+    print("Scrooge 0.4.0 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
