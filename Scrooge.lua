@@ -364,7 +364,10 @@ local function buildQueue()
             price = unit, vendorEach = vendor, profit = vendor - unit, timeLeft = "-" })
         end
       else
-        if not (ScroogeDB and ScroogeDB.commoditiesOnly) then
+        local t = itemInfo("item:" .. id)
+        -- The commodity status call misses some bulk items, so also keep anything stackable.
+        local stackable = t and (t[8] or 1) > 1
+        if not (ScroogeDB and ScroogeDB.commoditiesOnly) or stackable then
           queue[#queue + 1] = { key = key, id = id, vendor = vendor, ratio = (r.minPrice or 0) / vendor }
         end
       end
@@ -1078,7 +1081,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.5.0 loaded. Type /scrooge.")
+    print("Scrooge 0.5.1 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
