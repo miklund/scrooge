@@ -236,7 +236,7 @@ local MAX_MORE_BROWSE = 40
 local SEARCH_TIMEOUT = 6
 -- Retail rule of thumb: the next bid must be at least 5% above the current bid.
 local BID_INCREMENT = 0.05
-local deals = { bid = {}, buyout = {} }
+local deals = { bid = {}, buyout = {}, hot = {} }
 local ds = { active = false }
 local vendorCache = {}
 local refreshAll
@@ -312,6 +312,7 @@ local function sortDeals()
   end
   table.sort(deals.bid, byProfit)
   table.sort(deals.buyout, byProfit)
+  table.sort(deals.hot, byProfit)
 end
 
 local function finishDealScan(msg)
@@ -332,7 +333,7 @@ end
 local function startDealScan()
   if ds.active then return end
   if not ahOpen() then setStatus("Open the auction house first"); return end
-  deals = { bid = {}, buyout = {} }
+  deals = { bid = {}, buyout = {}, hot = {} }
   ds = { active = true, phase = "browse", start = GetTime(), waitStart = GetTime(), moreRequests = 0,
     searched = 0, timeouts = 0, skipped = 0 }
   ui.dirty = true
@@ -393,10 +394,48 @@ local function sendSearch(key)
   C_AuctionHouse.SendSearchQuery(key, sorts, true)
 end
 
+local HOT_MIN_LISTINGS, HOT_CHEAP, AH_CUT = 5, 0.8, 0.05
+
+-- Cheap listings far below the market median can be bought and relisted at the median.
+local function findHotDeal(entry, key, n)
+  local list = {}
+  for i = 1, n do
+    local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
+    if r and not r.containsOwnerItem and (r.buyoutAmount or 0) > 0 then
+      list[#list + 1] = { price = r.buyoutAmount, qty = r.quantity or 1, link = r.itemLink }
+    end
+  end
+  if #list < HOT_MIN_LISTINGS then return end
+  table.sort(list, function(a, b) return a.price < b.price end)
+  local units = 0
+  for _, l in ipairs(list) do units = units + l.qty end
+  local acc, median = 0, list[1].price
+  for _, l in ipairs(list) do
+    acc = acc + l.qty
+    if acc >= units / 2 then median = l.price; break end
+  end
+  local cutoff = median * HOT_CHEAP
+  local deposit = entry.vendor * 0.15
+  local cheapUnits, cost = 0, 0
+  for _, l in ipairs(list) do
+    if l.price > cutoff then break end
+    -- Only keep buying while a unit still nets a profit after the cut and deposit.
+    if l.price + deposit >= median * (1 - AH_CUT) then break end
+    cheapUnits = cheapUnits + l.qty
+    cost = cost + l.price * l.qty
+  end
+  if cheapUnits == 0 then return end
+  local net = math.floor(cheapUnits * median * (1 - AH_CUT) - cost - cheapUnits * deposit)
+  if net <= 0 then return end
+  addDeal("hot", { itemId = entry.id, link = list[1].link, qty = cheapUnits, price = math.floor(cost / cheapUnits),
+    vendorEach = median, profit = net, key = key })
+end
+
 local function processItemResults()
   local entry = ds.cur.entry
   local key = entry.key
   local n = C_AuctionHouse.GetNumItemSearchResults(key) or 0
+  pcall(findHotDeal, entry, key, n)
   for i = 1, n do
     local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
     if r and not r.containsOwnerItem then
@@ -613,7 +652,7 @@ local function removeDeal(kind, d)
   for i = 1, #list do
     if list[i] == d then
       table.remove(list, i)
-      local ul = kind == "bid" and ui.bidList or ui.buyoutList
+      local ul = kind == "bid" and ui.bidList or (kind == "hot" and ui.hotList or ui.buyoutList)
       if ul and ul.selected == d then ul.selected = list[i] or list[i - 1] end
       break
     end
@@ -779,12 +818,12 @@ local function createList(parent, kind, emptyText)
   local list = { kind = kind, rows = {} }
   local x = 0
   for _, c in ipairs(COLS) do
-    if not ((c.key == "left" and kind == "buyout") or (c.key == "roi" and kind == "bid")) then
+    if not ((c.key == "left" and kind ~= "bid") or (c.key == "roi" and kind == "bid")) then
     local fs = parent:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x + 2, 0)
     fs:SetWidth(c.w)
     fs:SetJustifyH("LEFT")
-    fs:SetText(c.label)
+    fs:SetText((kind == "hot" and c.key == "vendor") and "Resell each" or c.label)
     if c.key == "profit" or c.key == "roi" then
       local hb = CreateFrame("Button", nil, parent)
       hb:SetAllPoints(fs)
@@ -813,7 +852,7 @@ local function createList(parent, kind, emptyText)
     end)
     return b
   end
-  mkBtn(kind == "buyout" and "Buyout" or "Bid", 0, 90, function(d) buyDeal(kind, d) end)
+  if kind ~= "hot" then mkBtn(kind == "buyout" and "Buyout" or "Bid", 0, 90, function(d) buyDeal(kind, d) end) end
   mkBtn("Find in AH", 95, 90, searchInAH)
   if kind == "buyout" then
     mkBtn("Buy all", 265, 70, function(d)
@@ -855,7 +894,7 @@ local function getRow(list, i)
   row.cols = {}
   local x = 0
   for _, c in ipairs(COLS) do
-    if not ((c.key == "left" and list.kind == "buyout") or (c.key == "roi" and list.kind == "bid")) then
+    if not ((c.key == "left" and list.kind ~= "bid") or (c.key == "roi" and list.kind == "bid")) then
     local fs = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     fs:SetPoint("LEFT", row, "LEFT", x + 2, 0)
     fs:SetWidth(c.w - 4)
@@ -912,12 +951,14 @@ refreshAll = function()
   sortDeals()
   refreshList(ui.bidList)
   refreshList(ui.buyoutList)
+  refreshList(ui.hotList)
   ui.tabs[1]:SetText("Bid deals (" .. #deals.bid .. ")")
   ui.tabs[2]:SetText("Buyout deals (" .. #deals.buyout .. ")")
+  ui.tabs[3]:SetText("Hot deals (" .. #deals.hot .. ")")
 end
 
 local function selectTab(n)
-  for i = 1, 3 do
+  for i = 1, 4 do
     if i == n then
       ui.panels[i]:Show()
       ui.tabs[i]:Disable()
@@ -985,8 +1026,8 @@ local function buildUI()
   ui.status:SetText("Open the auction house and press Scan AH.")
 
   ui.tabs, ui.panels = {}, {}
-  local labels = { "Bid deals (0)", "Buyout deals (0)", "Debug" }
-  for i = 1, 3 do
+  local labels = { "Bid deals (0)", "Buyout deals (0)", "Hot deals (0)", "Debug" }
+  for i = 1, 4 do
     ui.tabs[i] = makeButton(labels[i], 20 + (i - 1) * 150, -70, function() selectTab(i) end, f, 145)
     local p = CreateFrame("Frame", nil, f)
     p:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -102)
@@ -996,7 +1037,8 @@ local function buildUI()
   ui.selectTab = selectTab
   ui.bidList = createList(ui.panels[1], "bid", "No bid deals yet. Items whose next bid is below the vendor price appear here.")
   ui.buyoutList = createList(ui.panels[2], "buyout", "No buyout deals yet. Items whose buyout is below the vendor price appear here.")
-  ui.debugPanel = ui.panels[3]
+  ui.hotList = createList(ui.panels[3], "hot", "No hot deals yet. Items with cheap listings that could be resold for more appear here.")
+  ui.debugPanel = ui.panels[4]
   buildDebugPanel()
   selectTab(1)
   f:Hide()
@@ -1036,7 +1078,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.4.8 loaded. Type /scrooge.")
+    print("Scrooge 0.5.0 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
@@ -1158,7 +1200,7 @@ SlashCmdList["SCROOGE"] = function(msg)
   if msg == "sellall" then sellAll(); return end
   if msg == "debug" then
     ui.frame:Show()
-    ui.selectTab(3)
+    ui.selectTab(4)
     return
   end
   if ui.frame:IsShown() then ui.frame:Hide() else ui.frame:Show(); ui.dirty = true end
