@@ -598,6 +598,15 @@ end
 local function buildDebugPanel()
   local f = ui.debugPanel
 
+  local cb = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+  cb:SetSize(24, 24)
+  cb:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -150)
+  cb:SetChecked(ScroogeDB.showAHReplies or false)
+  cb:SetScript("OnClick", function(self) ScroogeDB.showAHReplies = self:GetChecked() and true or false end)
+  local t = f:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  t:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+  t:SetText("Print auction house replies to chat")
+
   makeButton("Environment", 0, 0, probeEnvironment)
   makeButton("Replicate scan", 130, 0, startReplicate)
   makeButton("Browse 1 page", 260, 0, browseOnePage)
@@ -1081,7 +1090,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.5.1 loaded. Type /scrooge.")
+    print("Scrooge 0.5.2 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
@@ -1090,7 +1099,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     print("Scrooge: the server dropped the purchase, click again")
     table.insert(deals[p.kind], p.d)
     ui.dirty = true
-  elseif (e == "AUCTION_HOUSE_SHOW_NOTIFICATION" or e == "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" or e == "AUCTION_HOUSE_AUCTION_WON") and GetTime() - (lastPlace or 0) < 10 then
+  elseif (e == "AUCTION_HOUSE_SHOW_NOTIFICATION" or e == "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" or e == "AUCTION_HOUSE_AUCTION_WON") and ScroogeDB.showAHReplies and GetTime() - (lastPlace or 0) < 10 then
     print("Scrooge: auction house replied " .. e .. " " .. tostring(a1) .. " " .. tostring(a2))
   end
   if e == "COMMODITY_PRICE_UNAVAILABLE" and ds.commodity then
