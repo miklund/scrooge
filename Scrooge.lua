@@ -25,7 +25,11 @@ local function money(c)
   local g = math.floor(c / 10000)
   local s = math.floor((c - g * 10000) / 100)
   local cp = c - g * 10000 - s * 100
-  return sign .. g .. "g " .. s .. "s " .. cp .. "c"
+  local out = {}
+  if g > 0 then out[#out + 1] = g .. "g" end
+  if s > 0 or (g > 0 and cp > 0) then out[#out + 1] = s .. "s" end
+  if cp > 0 or #out == 0 then out[#out + 1] = cp .. "c" end
+  return sign .. table.concat(out, " ")
 end
 
 local function log(msg)
@@ -646,7 +650,6 @@ local COLS = {
 }
 
 local function coin(c)
-  if GetCoinTextureString then return GetCoinTextureString(c) end
   return money(c)
 end
 
@@ -1195,7 +1198,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.6.0 loaded. Type /scrooge.")
+    print("Scrooge 0.6.1 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
