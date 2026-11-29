@@ -405,7 +405,7 @@ local function findHotDeal(entry, key, n)
   for i = 1, n do
     local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
     if r and not r.containsOwnerItem and (r.buyoutAmount or 0) > 0 then
-      list[#list + 1] = { price = r.buyoutAmount, qty = r.quantity or 1, link = r.itemLink }
+      list[#list + 1] = { id = r.auctionID, price = r.buyoutAmount, qty = r.quantity or 1, link = r.itemLink }
     end
   end
   if #list < HOT_MIN_LISTINGS then return end
@@ -419,19 +419,21 @@ local function findHotDeal(entry, key, n)
   end
   local cutoff = median * HOT_CHEAP
   local deposit = entry.vendor * 0.15
-  local cheapUnits, cost = 0, 0
+  local cheapUnits, cost, picked = 0, 0, {}
   for _, l in ipairs(list) do
     if l.price > cutoff then break end
     -- Only keep buying while a unit still nets a profit after the cut and deposit.
     if l.price + deposit >= median * (1 - AH_CUT) then break end
     cheapUnits = cheapUnits + l.qty
+    picked[#picked + 1] = l
     cost = cost + l.price * l.qty
   end
   if cheapUnits == 0 then return end
   local net = math.floor(cheapUnits * median * (1 - AH_CUT) - cost - cheapUnits * deposit)
   if net <= 0 then return end
   addDeal("hot", { itemId = entry.id, link = list[1].link, qty = cheapUnits, price = math.floor(cost / cheapUnits),
-    vendorEach = median, profit = net, key = key })
+    vendorEach = median, profit = net, key = key,
+    auctions = picked, maxPrice = picked[#picked].price, totalCost = cost, session = ahSession })
 end
 
 local function processItemResults()
@@ -826,6 +828,88 @@ local function onCommodityDone(ok)
   else print("Scrooge: purchase failed") end
 end
 
+local pendingHot
+
+local function placeHot(d)
+  if not throttleReady() then print("Scrooge: auction house is busy, click again in a second"); return end
+  local units = 0
+  lastPlace = GetTime()
+  for _, a in ipairs(d.auctions) do
+    C_AuctionHouse.PlaceBid(a.id, a.price)
+    units = units + a.qty
+  end
+  ScroogeDB.resell = ScroogeDB.resell or {}
+  local old = ScroogeDB.resell[d.itemId]
+  ScroogeDB.resell[d.itemId] = { price = d.vendorEach, qty = ((old and old.qty) or 0) + units }
+  removeDeal("hot", d)
+  print("Scrooge: buyout sent for " .. #d.auctions .. " auctions (" .. units .. " x " .. rowName(d) ..
+    "). Resell price saved: " .. coin(d.vendorEach) .. " each")
+end
+
+local function buyHot(d)
+  if not ahOpen() then print("Scrooge: open the auction house first"); return end
+  if d.session ~= ahSession then
+    pendingHot = d
+    print("Scrooge: re-checking " .. rowName(d) .. "...")
+    sendSearch(d.key)
+    return
+  end
+  placeHot(d)
+end
+
+local function onHotRecheck(key)
+  local d = pendingHot
+  if not d or key.itemID ~= d.key.itemID then return end
+  pendingHot = nil
+  local fresh, cost = {}, 0
+  for i = 1, C_AuctionHouse.GetNumItemSearchResults(d.key) or 0 do
+    local r = C_AuctionHouse.GetItemSearchResultInfo(d.key, i)
+    local b = r and r.buyoutAmount or 0
+    if r and not r.containsOwnerItem and b > 0 and b <= d.maxPrice then
+      fresh[#fresh + 1] = { id = r.auctionID, price = b, qty = r.quantity or 1 }
+      cost = cost + b * (r.quantity or 1)
+    end
+  end
+  if #fresh == 0 then
+    print("Scrooge: those auctions are gone, removed from the list")
+    removeDeal("hot", d)
+    return
+  end
+  d.auctions, d.session, d.totalCost = fresh, ahSession, cost
+  print("Scrooge: " .. #fresh .. " auctions still available. Click Buy again to buy them.")
+end
+
+local function listAll()
+  if not ahOpen() then print("Scrooge: open the auction house first"); return end
+  local plan = ScroogeDB.resell
+  if not plan or not next(plan) then print("Scrooge: nothing to list; buy hot deals first"); return end
+  local C, posted, skipped = C_Container, 0, 0
+  for bag = 0, 4 do
+    for slot = 1, (C.GetContainerNumSlots(bag) or 0) do
+      local info = C.GetContainerItemInfo(bag, slot)
+      local e = info and plan[info.itemID]
+      if e and e.qty > 0 and not info.isBound then
+        local count = info.stackCount or 1
+        local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
+        local ok, status = pcall(C_AuctionHouse.GetItemCommodityStatus, loc)
+        if ok and status == 2 then
+          C_AuctionHouse.PostCommodity(loc, 2, math.min(count, e.qty), e.price)
+          e.qty = e.qty - math.min(count, e.qty)
+          posted = posted + 1
+        elseif count == 1 then
+          C_AuctionHouse.PostItem(loc, 2, 1, e.price, e.price)
+          e.qty = e.qty - 1
+          posted = posted + 1
+        else
+          skipped = skipped + 1
+        end
+      end
+    end
+  end
+  for id, e in pairs(plan) do if e.qty <= 0 then plan[id] = nil end end
+  print("Scrooge: listed " .. posted .. " stacks for 24h" .. (skipped > 0 and (", skipped " .. skipped .. " multi-item non-bulk stacks") or ""))
+end
+
 local function createList(parent, kind, emptyText)
   local list = { kind = kind, rows = {} }
   local x = 0
@@ -864,6 +948,22 @@ local function createList(parent, kind, emptyText)
     end)
     return b
   end
+  if kind == "hot" then
+    mkBtn("Buy", 0, 90, buyHot)
+    local la = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    la:SetSize(70, 22)
+    la:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 265, 2)
+    la:SetText("List all")
+    la:SetScript("OnClick", listAll)
+    local af = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    af:SetSize(24, 24)
+    af:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 415, 1)
+    af:SetChecked(ScroogeDB.hotAffordable ~= false)
+    af:SetScript("OnClick", function(self) ScroogeDB.hotAffordable = self:GetChecked() and true or false; ui.dirty = true end)
+    local at = parent:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    at:SetPoint("LEFT", af, "RIGHT", 0, 0)
+    at:SetText("Filter what I can afford")
+  end
   if kind ~= "hot" then mkBtn(kind == "buyout" and "Buyout" or "Bid", 0, 90, function(d) buyDeal(kind, d) end) end
   mkBtn("Find in AH", 95, 90, searchInAH)
   if kind == "buyout" then
@@ -873,7 +973,7 @@ local function createList(parent, kind, emptyText)
   end
   local clr = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
   clr:SetSize(70, 22)
-  clr:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 340, 2)
+  clr:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", kind == "hot" and 340 or 340, 2)
   clr:SetText("Clear")
   clr:SetScript("OnClick", function()
     deals[kind] = {}
@@ -882,7 +982,7 @@ local function createList(parent, kind, emptyText)
   end)
   mkBtn("Done", 190, 70, function(d) list.selected = nil; removeDeal(kind, d) end)
   local hint = parent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-  hint:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 420, 8)
+  hint:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 560, 8)
   hint:SetText("Shift-click: find in AH")
   local content = CreateFrame("Frame", nil, sf)
   content:SetWidth(630)
@@ -939,6 +1039,11 @@ end
 
 local function refreshList(list)
   local data = deals[list.kind]
+  if list.kind == "hot" and ScroogeDB.hotAffordable ~= false then
+    local money, f = GetMoney() or 0, {}
+    for _, d in ipairs(data) do if (d.totalCost or 0) <= money then f[#f + 1] = d end end
+    data = f
+  end
   local n = math.min(#data, MAX_ROWS)
   for i = 1, n do
     local d = data[i]
@@ -1090,7 +1195,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.5.2 loaded. Type /scrooge.")
+    print("Scrooge 0.6.0 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
@@ -1112,6 +1217,10 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     if not ok then log("ERROR: " .. tostring(err)); ds.commodity = nil end
   end
   if e == "UI_ERROR_MESSAGE" and a2 and GetTime() - (lastPlace or 0) < 5 then print("Scrooge: server says: " .. tostring(a2)) end
+  if e == "ITEM_SEARCH_RESULTS_UPDATED" and pendingHot then
+    local ok, err = pcall(onHotRecheck, a1)
+    if not ok then log("ERROR: " .. tostring(err)); pendingHot = nil end
+  end
   if e == "ITEM_SEARCH_RESULTS_UPDATED" and pendingBuy then
     local ok, err = pcall(onRecheckResults, a1)
     if not ok then log("ERROR: " .. tostring(err)); pendingBuy = nil end

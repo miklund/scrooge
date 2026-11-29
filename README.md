@@ -175,3 +175,9 @@ The **Commodities only** checkbox limits a scan to bulk items (no per-auction se
 ## Hot deals
 
 Flip candidates: items with at least 5 buyout listings where some units are priced under 80% of the market median (the median price per unit across all listings). The row shows the number of cheap units, their average price, the median as "Resell each", and the net profit: `units × median × 0.95 (AH cut) − buy cost − estimated deposits`. The deposit is estimated as 15% of the vendor price per unit, because I have not found the real value on this client yet. Only items that are searched individually are considered (not bulk commodities), and items with no vendor price are skipped. Demand is not measured; listing depth is the only proxy. **Find in AH** opens the item; buy the cheap listings by hand.
+
+### Hot deals: buy and list
+
+- **Buy** buys out every cheap listing of the selected row and saves the resell price per item. After reopening the auction house, the first click re-checks the listings and the second buys.
+- **List all** (after collecting the mail) posts the bought items in your bags for 24h at the saved resell price (bid = buyout), only as many as you bought. It skips soulbound items and multi-item stacks of non-bulk items. Untested in-game; click again if throttling leaves some unlisted.
+- **Filter what I can afford** (default on) hides deals whose total cost exceeds your gold.
