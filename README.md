@@ -169,3 +169,5 @@ Buying a bulk row during a scan pauses the scan automatically and resumes it onc
 Click the "Total profit" or "Per 1g spent" header to sort by it: first click ascending, second click descending.
 
 The **Commodities only** checkbox limits a scan to bulk items (no per-auction searches), which makes it much faster. The setting is remembered.
+
+**Clear** empties the current tab's list without touching a running scan. **Done** removes only the selected row.

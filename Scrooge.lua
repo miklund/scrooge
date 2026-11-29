@@ -820,10 +820,19 @@ local function createList(parent, kind, emptyText)
       if d.commodity then buyDeal(kind, d, true) else buyDeal(kind, d) end
     end)
   end
+  local clr = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+  clr:SetSize(70, 22)
+  clr:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 340, 2)
+  clr:SetText("Clear")
+  clr:SetScript("OnClick", function()
+    deals[kind] = {}
+    list.selected = nil
+    ui.dirty = true
+  end)
   mkBtn("Done", 190, 70, function(d) list.selected = nil; removeDeal(kind, d) end)
   local hint = parent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-  hint:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 345, 8)
-  hint:SetText("Select a row; shift-click finds it in the AH")
+  hint:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 420, 8)
+  hint:SetText("Shift-click: find in AH")
   local content = CreateFrame("Frame", nil, sf)
   content:SetWidth(630)
   content:SetHeight(1)
@@ -1027,7 +1036,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.4.7 loaded. Type /scrooge.")
+    print("Scrooge 0.4.8 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
