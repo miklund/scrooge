@@ -178,8 +178,8 @@ Flip candidates: items with at least 5 buyout listings where some units are pric
 
 ### Hot deals: buy and list
 
-- **Buy** buys out every cheap listing of the selected row and saves the resell price per item. After reopening the auction house, the first click re-checks the listings and the second buys.
-- **List all** (after collecting the mail) posts the bought items in your bags for 24h at the saved resell price (bid = buyout), only as many as you bought. It skips soulbound items and multi-item stacks of non-bulk items. Untested in-game; click again if throttling leaves some unlisted.
+- **Buy** buys out every cheap listing of the selected row and saves what you paid and the resell price per item on the **Resell** tab. After reopening the auction house, the first click re-checks the listings and the second buys.
+- **Resell tab**: after collecting the mail, open the auction house and click the item. The first time it is listed for 24h (bid = buyout) at the saved resell price. If it did not sell and you collect it from the mailbox again, click it again: Scrooge re-checks the market and lists at the current median buyout of the other listings (with a warning if that is below break-even) instead of the old price. Skips soulbound items and multi-item stacks of non-bulk items. **Remove** forgets an item once it is sold. Untested in-game.
 - **Filter what I can afford** (default on) hides deals whose total cost exceeds your gold.
 
 ## Ledger

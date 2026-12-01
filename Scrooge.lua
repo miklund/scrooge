@@ -850,19 +850,22 @@ local function onCommodityDone(ok)
   else print("Scrooge: purchase failed") end
 end
 
-local pendingHot
+local pendingHot, pendingRelist
 
 local function placeHot(d)
   if not throttleReady() then print("Scrooge: auction house is busy, click again in a second"); return end
-  local units = 0
+  local units, paid = 0, 0
   lastPlace = GetTime()
   for _, a in ipairs(d.auctions) do
     C_AuctionHouse.PlaceBid(a.id, a.price)
     units = units + a.qty
+    paid = paid + a.price * a.qty
   end
   ScroogeDB.resell = ScroogeDB.resell or {}
   local old = ScroogeDB.resell[d.itemId]
-  ScroogeDB.resell[d.itemId] = { price = d.vendorEach, qty = ((old and old.qty) or 0) + units }
+  ScroogeDB.resell[d.itemId] = { price = d.vendorEach, qty = ((old and old.qty) or 0) + units,
+    cost = ((old and old.cost) or 0) + paid, name = rowName(d), key = d.key, listed = old and old.listed or false }
+  ui.dirty = true
   removeDeal("hot", d)
   print("Scrooge: buyout sent for " .. #d.auctions .. " auctions (" .. units .. " x " .. rowName(d) ..
     "). Resell price saved: " .. coin(d.vendorEach) .. " each")
@@ -901,35 +904,78 @@ local function onHotRecheck(key)
   print("Scrooge: " .. #fresh .. " auctions still available. Click Buy again to buy them.")
 end
 
-local function listAll()
-  if not ahOpen() then print("Scrooge: open the auction house first"); return end
-  local plan = ScroogeDB.resell
-  if not plan or not next(plan) then print("Scrooge: nothing to list; buy hot deals first"); return end
-  local C, posted, skipped = C_Container, 0, 0
+-- Median buyout per unit of the other sellers' listings, the same market measure the hot deals use.
+local function marketMedian(key)
+  local list, units = {}, 0
+  for i = 1, C_AuctionHouse.GetNumItemSearchResults(key) or 0 do
+    local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
+    if r and not r.containsOwnerItem and (r.buyoutAmount or 0) > 0 then
+      list[#list + 1] = { price = r.buyoutAmount, qty = r.quantity or 1 }
+      units = units + (r.quantity or 1)
+    end
+  end
+  if #list == 0 then return end
+  table.sort(list, function(a, b) return a.price < b.price end)
+  local acc = 0
+  for _, l in ipairs(list) do
+    acc = acc + l.qty
+    if acc >= units / 2 then return l.price end
+  end
+end
+
+local function postResell(id, e, price)
+  local C = C_Container
   for bag = 0, 4 do
     for slot = 1, (C.GetContainerNumSlots(bag) or 0) do
       local info = C.GetContainerItemInfo(bag, slot)
-      local e = info and plan[info.itemID]
-      if e and e.qty > 0 and not info.isBound then
+      if info and info.itemID == id and not info.isBound then
         local count = info.stackCount or 1
         local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
         local ok, status = pcall(C_AuctionHouse.GetItemCommodityStatus, loc)
         if ok and status == 2 then
-          C_AuctionHouse.PostCommodity(loc, 2, math.min(count, e.qty), e.price)
-          e.qty = e.qty - math.min(count, e.qty)
-          posted = posted + 1
+          C_AuctionHouse.PostCommodity(loc, 2, math.min(count, e.qty), price)
         elseif count == 1 then
-          C_AuctionHouse.PostItem(loc, 2, 1, e.price, e.price)
-          e.qty = e.qty - 1
-          posted = posted + 1
+          C_AuctionHouse.PostItem(loc, 2, 1, price, price)
         else
-          skipped = skipped + 1
+          print("Scrooge: cannot list a multi-item stack of a non-bulk item, split it first")
+          return
         end
+        e.price, e.listed = price, true
+        ui.dirty = true
+        print("Scrooge: listed " .. (e.name or id) .. " for " .. coin(price) .. " each, 24h")
+        return
       end
     end
   end
-  for id, e in pairs(plan) do if e.qty <= 0 then plan[id] = nil end end
-  print("Scrooge: listed " .. posted .. " stacks for 24h" .. (skipped > 0 and (", skipped " .. skipped .. " multi-item non-bulk stacks") or ""))
+  print("Scrooge: " .. (e.name or id) .. " is not in your bags (unbound); collect it from the mailbox first")
+end
+
+-- First listing uses the saved resell price; a relist re-checks the market first.
+local function resellItem(id)
+  if not ahOpen() then print("Scrooge: open the auction house first"); return end
+  local e = ScroogeDB.resell and ScroogeDB.resell[id]
+  if not e then return end
+  if pendingRelist then print("Scrooge: still checking prices, click again in a moment"); return end
+  if not e.listed then postResell(id, e, e.price); return end
+  pendingRelist = { id = id, sentAt = GetTime() }
+  print("Scrooge: re-checking the market for " .. (e.name or id) .. "...")
+  sendSearch(e.key or C_AuctionHouse.MakeItemKey(id))
+end
+
+local function onRelistResults(key)
+  local p = pendingRelist
+  if not p or key.itemID ~= p.id then return end
+  pendingRelist = nil
+  local e = ScroogeDB.resell[p.id]
+  if not e then return end
+  local price = marketMedian(e.key or C_AuctionHouse.MakeItemKey(p.id))
+  if not price then
+    print("Scrooge: no other listings found, keeping " .. coin(e.price))
+    price = e.price
+  elseif e.cost and e.qty > 0 and price < (e.cost / e.qty) / (1 - AH_CUT) then
+    print("Scrooge: warning, " .. coin(price) .. " is below break-even for " .. (e.name or p.id))
+  end
+  postResell(p.id, e, price)
 end
 
 local function createList(parent, kind, emptyText)
@@ -972,11 +1018,6 @@ local function createList(parent, kind, emptyText)
   end
   if kind == "hot" then
     mkBtn("Buy", 0, 90, buyHot)
-    local la = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    la:SetSize(70, 22)
-    la:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 265, 2)
-    la:SetText("List all")
-    la:SetScript("OnClick", listAll)
     local af = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
     af:SetSize(24, 24)
     af:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 415, 1)
@@ -1059,6 +1100,93 @@ local function getRow(list, i)
   return row
 end
 
+local function createResellPanel(parent)
+  local rp = { rows = {} }
+  local heads = { { "Item", 0, 190 }, { "Qty", 190, 50 }, { "Paid each", 240, 100 }, { "Resell each", 340, 100 }, { "Status", 440, 90 } }
+  for _, h in ipairs(heads) do
+    local fs = parent:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    fs:SetPoint("TOPLEFT", parent, "TOPLEFT", h[2] + 2, 0)
+    fs:SetWidth(h[3])
+    fs:SetJustifyH("LEFT")
+    fs:SetText(h[1])
+  end
+  local sf = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
+  sf:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -20)
+  sf:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -26, 28)
+  rp.content = CreateFrame("Frame", nil, sf)
+  rp.content:SetWidth(630)
+  rp.content:SetHeight(1)
+  sf:SetScrollChild(rp.content)
+  rp.empty = parent:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+  rp.empty:SetPoint("CENTER", parent, "CENTER", 0, 0)
+  rp.empty:SetText("Nothing to resell. Items bought with Buy on the Hot deals tab appear here.")
+  local rm = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+  rm:SetSize(90, 22)
+  rm:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 0, 2)
+  rm:SetText("Remove")
+  rm:SetScript("OnClick", function()
+    if rp.selected and ScroogeDB.resell then ScroogeDB.resell[rp.selected] = nil; rp.selected = nil; ui.dirty = true end
+  end)
+  local hint = parent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+  hint:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 100, 8)
+  hint:SetText("Click an item to list it from your bags at the auction house. Relists re-check the market price.")
+  return rp
+end
+
+local function getResellRow(rp, i)
+  local row = rp.rows[i]
+  if row then return row end
+  row = CreateFrame("Button", nil, rp.content)
+  row:SetWidth(630)
+  row:SetHeight(ROW_H)
+  row:SetPoint("TOPLEFT", rp.content, "TOPLEFT", 0, -(i - 1) * ROW_H)
+  row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+  row.cols = {}
+  for k, c in ipairs({ { "name", 0, 190 }, { "qty", 190, 50 }, { "paid", 240, 100 }, { "price", 340, 100 }, { "status", 440, 90 } }) do
+    local fs = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    fs:SetPoint("LEFT", row, "LEFT", c[2] + 2, 0)
+    fs:SetWidth(c[3] - 4)
+    fs:SetJustifyH("LEFT")
+    if fs.SetWordWrap then fs:SetWordWrap(false) end
+    row.cols[c[1]] = fs
+  end
+  row.sel = row:CreateTexture(nil, "BACKGROUND")
+  row.sel:SetAllPoints()
+  row.sel:SetColorTexture(0.2, 0.5, 1, 0.3)
+  row:SetScript("OnClick", function(self)
+    if not self.itemId then return end
+    rp.selected = self.itemId
+    ui.dirty = true
+    resellItem(self.itemId)
+  end)
+  rp.rows[i] = row
+  return row
+end
+
+local function refreshResell(rp)
+  local ids = {}
+  for id in pairs(ScroogeDB.resell or {}) do ids[#ids + 1] = id end
+  table.sort(ids)
+  local n = math.min(#ids, MAX_ROWS)
+  for i = 1, n do
+    local id = ids[i]
+    local e = ScroogeDB.resell[id]
+    local row = getResellRow(rp, i)
+    row.itemId = id
+    row.cols.name:SetText(e.name or rowName({ itemId = id }))
+    row.cols.qty:SetText(tostring(e.qty))
+    row.cols.paid:SetText(e.cost and e.qty > 0 and coin(math.floor(e.cost / e.qty)) or "?")
+    row.cols.price:SetText(coin(e.price))
+    row.cols.status:SetText(e.listed and "listed before" or "new")
+    if rp.selected == id then row.sel:Show() else row.sel:Hide() end
+    row:Show()
+  end
+  for i = n + 1, #rp.rows do rp.rows[i]:Hide() end
+  rp.content:SetHeight(math.max(1, n * ROW_H))
+  if n == 0 then rp.empty:Show() else rp.empty:Hide() end
+  return n
+end
+
 local function refreshList(list)
   local data = deals[list.kind]
   if list.kind == "hot" and ScroogeDB.hotAffordable ~= false then
@@ -1115,13 +1243,15 @@ refreshAll = function()
   refreshList(ui.bidList)
   refreshList(ui.buyoutList)
   refreshList(ui.hotList)
+  local nResell = refreshResell(ui.resellPanel)
   ui.tabs[1]:SetText("Bid deals (" .. #deals.bid .. ")")
   ui.tabs[2]:SetText("Buyout deals (" .. #deals.buyout .. ")")
   ui.tabs[3]:SetText("Hot deals (" .. #deals.hot .. ")")
+  ui.tabs[4]:SetText("Resell (" .. nResell .. ")")
 end
 
 local function selectTab(n)
-  for i = 1, 5 do
+  for i = 1, 6 do
     if i == n then
       ui.panels[i]:Show()
       ui.tabs[i]:Disable()
@@ -1189,9 +1319,9 @@ local function buildUI()
   ui.status:SetText("Open the auction house and press Scan AH.")
 
   ui.tabs, ui.panels = {}, {}
-  local labels = { "Bid deals (0)", "Buyout deals (0)", "Hot deals (0)", "Ledger", "Debug" }
-  for i = 1, 5 do
-    ui.tabs[i] = makeButton(labels[i], 20 + (i - 1) * 135, -70, function() selectTab(i) end, f, 130)
+  local labels = { "Bid deals (0)", "Buyout deals (0)", "Hot deals (0)", "Resell (0)", "Ledger", "Debug" }
+  for i = 1, 6 do
+    ui.tabs[i] = makeButton(labels[i], 20 + (i - 1) * 110, -70, function() selectTab(i) end, f, 106)
     local p = CreateFrame("Frame", nil, f)
     p:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -102)
     p:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -20, 20)
@@ -1201,7 +1331,8 @@ local function buildUI()
   ui.bidList = createList(ui.panels[1], "bid", "No bid deals yet. Items whose next bid is below the vendor price appear here.")
   ui.buyoutList = createList(ui.panels[2], "buyout", "No buyout deals yet. Items whose buyout is below the vendor price appear here.")
   ui.hotList = createList(ui.panels[3], "hot", "No hot deals yet. Items with cheap listings that could be resold for more appear here.")
-  local lp = ui.panels[4]
+  ui.resellPanel = createResellPanel(ui.panels[4])
+  local lp = ui.panels[5]
   local summary = lp:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
   summary:SetPoint("TOPLEFT", lp, "TOPLEFT", 0, 0)
   summary:SetJustifyH("LEFT")
@@ -1217,7 +1348,7 @@ local function buildUI()
     if delta > 0 then self:ScrollUp() else self:ScrollDown() end
   end)
   ui.ledger = { summary = summary, log = lg }
-  ui.debugPanel = ui.panels[5]
+  ui.debugPanel = ui.panels[6]
   buildDebugPanel()
   selectTab(1)
   f:Hide()
@@ -1283,6 +1414,10 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     local ok, err = pcall(onHotRecheck, a1)
     if not ok then log("ERROR: " .. tostring(err)); pendingHot = nil end
   end
+  if e == "ITEM_SEARCH_RESULTS_UPDATED" and pendingRelist then
+    local ok, err = pcall(onRelistResults, a1)
+    if not ok then log("ERROR: " .. tostring(err)); pendingRelist = nil end
+  end
   if e == "ITEM_SEARCH_RESULTS_UPDATED" and pendingBuy then
     local ok, err = pcall(onRecheckResults, a1)
     if not ok then log("ERROR: " .. tostring(err)); pendingBuy = nil end
@@ -1333,6 +1468,10 @@ ev:SetScript("OnUpdate", function()
     print("Scrooge: no reply from the auction house for " .. rowName(ds.commodity.d) .. ", purchase abandoned")
     pcall(C_AuctionHouse.CancelCommoditiesPurchase)
     ds.commodity = nil
+  end
+  if pendingRelist and GetTime() - pendingRelist.sentAt > 8 then
+    print("Scrooge: no reply from the auction house, relist abandoned")
+    pendingRelist = nil
   end
   if ds.active then
     local ok, err = pcall(dsTick)
@@ -1398,7 +1537,7 @@ SlashCmdList["SCROOGE"] = function(msg)
   if msg == "sellall" then sellAll(); return end
   if msg == "debug" then
     ui.frame:Show()
-    ui.selectTab(5)
+    ui.selectTab(6)
     return
   end
   if ui.frame:IsShown() then ui.frame:Hide() else ui.frame:Show(); ui.dirty = true end
