@@ -689,6 +689,22 @@ local function searchInAH(d)
   if ok then print("Scrooge: searching for " .. name) else print("Scrooge: could not drive the auction house search for " .. name) end
 end
 
+local function ledgerDB()
+  ScroogeDB.ledger = ScroogeDB.ledger or {}
+  ScroogeDB.stock = ScroogeDB.stock or {}
+  return ScroogeDB.ledger, ScroogeDB.stock
+end
+
+-- Records a purchase and adds it to the stock that /scrooge sellall later matches sales against.
+local function recordBuy(kind, d, qty, total)
+  local log, stock = ledgerDB()
+  log[#log + 1] = { time = time(), kind = kind, id = d.itemId, name = rowName(d), qty = qty, total = total }
+  local st = stock[d.itemId] or { qty = 0, cost = 0 }
+  st.qty, st.cost = st.qty + qty, st.cost + total
+  stock[d.itemId] = st
+  ui.dirty = true
+end
+
 local function placeDeal(kind, d)
   local what, amount = "Buy out", d.price
   if kind == "bid" then what, amount = "Bid on", d.minBidNext or d.price end
@@ -699,6 +715,7 @@ local function placeDeal(kind, d)
   lastPlace = GetTime()
   lastPlaced = { kind = kind, d = d }
   C_AuctionHouse.PlaceBid(d.auctionId, amount)
+  recordBuy(kind, d, d.qty, amount * d.qty)
   removeDeal(kind, d)
   print("Scrooge: " .. what:lower() .. " sent for " .. rowName(d) .. " x" .. d.qty .. " at " .. coin(amount))
 end
@@ -817,6 +834,7 @@ local function onCommodityPrice(unitPrice, totalPrice)
     ds.commodity = nil
     return
   end
+  c.total = totalPrice
   C_AuctionHouse.ConfirmCommoditiesPurchase(d.itemId, c.qty)
 end
 
@@ -826,6 +844,7 @@ local function onCommodityDone(ok)
   ds.commodity = nil
   if ok then
     c.d.available = (c.d.available or 1) - (c.qty or 1)
+    recordBuy(c.kind, c.d, c.qty or 1, (c.total and c.total > 0) and c.total or c.d.price * (c.qty or 1))
     if c.d.available <= 0 then removeDeal(c.kind, c.d) else ui.dirty = true end
     print("Scrooge: bought " .. (c.qty or 1) .. " x " .. rowName(c.d))
   else print("Scrooge: purchase failed") end
@@ -1067,8 +1086,32 @@ local function refreshList(list)
   if n == 0 then list.empty:Show() else list.empty:Hide() end
 end
 
+local function refreshLedger()
+  local w = ui.ledger
+  if not w or not ScroogeDB then return end
+  local log, stock = ledgerDB()
+  local spent, revenue, profit, openCost, openQty = 0, 0, 0, 0, 0
+  for _, e in ipairs(log) do
+    if e.kind == "sell" then revenue, profit = revenue + e.total, profit + e.profit else spent = spent + e.total end
+  end
+  for _, st in pairs(stock) do openCost, openQty = openCost + st.cost, openQty + st.qty end
+  w.summary:SetText("Spent: " .. coin(spent) .. "   Sold for: " .. coin(revenue) .. "   Realized profit: " ..
+    coin(profit) .. "\nNot yet sold: " .. openQty .. " items bought for " .. coin(openCost))
+  w.log:Clear()
+  for _, e in ipairs(log) do
+    local when = date("%m-%d %H:%M", e.time)
+    if e.kind == "sell" then
+      w.log:AddMessage(when .. "  SOLD " .. e.qty .. " x " .. e.name .. " for " .. coin(e.total) .. "  (profit " .. coin(e.profit) .. ")")
+    else
+      w.log:AddMessage(when .. "  " .. string.upper(e.kind) .. " " .. e.qty .. " x " .. e.name .. " for " .. coin(e.total))
+    end
+  end
+  w.log:ScrollToBottom()
+end
+
 refreshAll = function()
   sortDeals()
+  refreshLedger()
   refreshList(ui.bidList)
   refreshList(ui.buyoutList)
   refreshList(ui.hotList)
@@ -1078,7 +1121,7 @@ refreshAll = function()
 end
 
 local function selectTab(n)
-  for i = 1, 4 do
+  for i = 1, 5 do
     if i == n then
       ui.panels[i]:Show()
       ui.tabs[i]:Disable()
@@ -1146,9 +1189,9 @@ local function buildUI()
   ui.status:SetText("Open the auction house and press Scan AH.")
 
   ui.tabs, ui.panels = {}, {}
-  local labels = { "Bid deals (0)", "Buyout deals (0)", "Hot deals (0)", "Debug" }
-  for i = 1, 4 do
-    ui.tabs[i] = makeButton(labels[i], 20 + (i - 1) * 150, -70, function() selectTab(i) end, f, 145)
+  local labels = { "Bid deals (0)", "Buyout deals (0)", "Hot deals (0)", "Ledger", "Debug" }
+  for i = 1, 5 do
+    ui.tabs[i] = makeButton(labels[i], 20 + (i - 1) * 135, -70, function() selectTab(i) end, f, 130)
     local p = CreateFrame("Frame", nil, f)
     p:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -102)
     p:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -20, 20)
@@ -1158,7 +1201,23 @@ local function buildUI()
   ui.bidList = createList(ui.panels[1], "bid", "No bid deals yet. Items whose next bid is below the vendor price appear here.")
   ui.buyoutList = createList(ui.panels[2], "buyout", "No buyout deals yet. Items whose buyout is below the vendor price appear here.")
   ui.hotList = createList(ui.panels[3], "hot", "No hot deals yet. Items with cheap listings that could be resold for more appear here.")
-  ui.debugPanel = ui.panels[4]
+  local lp = ui.panels[4]
+  local summary = lp:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+  summary:SetPoint("TOPLEFT", lp, "TOPLEFT", 0, 0)
+  summary:SetJustifyH("LEFT")
+  local lg = CreateFrame("ScrollingMessageFrame", nil, lp)
+  lg:SetPoint("TOPLEFT", lp, "TOPLEFT", 0, -40)
+  lg:SetPoint("BOTTOMRIGHT", lp, "BOTTOMRIGHT", 0, 0)
+  lg:SetFontObject(GameFontHighlightSmall)
+  lg:SetJustifyH("LEFT")
+  lg:SetMaxLines(2000)
+  lg:SetFading(false)
+  lg:EnableMouseWheel(true)
+  lg:SetScript("OnMouseWheel", function(self, delta)
+    if delta > 0 then self:ScrollUp() else self:ScrollDown() end
+  end)
+  ui.ledger = { summary = summary, log = lg }
+  ui.debugPanel = ui.panels[5]
   buildDebugPanel()
   selectTab(1)
   f:Hide()
@@ -1198,7 +1257,7 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     for _, name in ipairs(probeEvents) do
       registered[name] = pcall(ev.RegisterEvent, ev, name)
     end
-    print("Scrooge 0.6.1 loaded. Type /scrooge.")
+    print("Scrooge 0.7.0 loaded. Type /scrooge.")
     return
   end
   if e == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and lastPlaced and GetTime() - lastPlace < 10 then
@@ -1295,6 +1354,8 @@ local function sellAll()
   local C = C_Container
   local numSlots = C.GetContainerNumSlots
   local sold, copper = 0, 0
+  local log, stock = ledgerDB()
+  local tracked, profit = 0, 0
   for bag = 0, 4 do
     for slot = 1, (numSlots(bag) or 0) do
       local info = C.GetContainerItemInfo(bag, slot)
@@ -1303,12 +1364,25 @@ local function sellAll()
         if price > 0 then
           C.UseContainerItem(bag, slot)
           sold = sold + 1
-          copper = copper + price * (info.stackCount or 1)
+          local count = info.stackCount or 1
+          copper = copper + price * count
+          local st = stock[info.itemID]
+          if st and st.qty > 0 then
+            local n = math.min(count, st.qty)
+            local cost = math.floor(st.cost * n / st.qty)
+            local p = price * n - cost
+            log[#log + 1] = { time = time(), kind = "sell", id = info.itemID, name = info.hyperlink, qty = n,
+              total = price * n, profit = p }
+            st.qty, st.cost = st.qty - n, st.cost - cost
+            tracked, profit = tracked + n, profit + p
+          end
         end
       end
     end
   end
-  print("Scrooge: sold " .. sold .. " stacks for about " .. coin(copper))
+  print("Scrooge: sold " .. sold .. " stacks for about " .. coin(copper) ..
+    (tracked > 0 and (". Tracked items: " .. tracked .. ", profit " .. coin(profit)) or ""))
+  ui.dirty = true
 end
 
 SLASH_SCROOGE1 = "/scrooge"
@@ -1324,7 +1398,7 @@ SlashCmdList["SCROOGE"] = function(msg)
   if msg == "sellall" then sellAll(); return end
   if msg == "debug" then
     ui.frame:Show()
-    ui.selectTab(4)
+    ui.selectTab(5)
     return
   end
   if ui.frame:IsShown() then ui.frame:Hide() else ui.frame:Show(); ui.dirty = true end

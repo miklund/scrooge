@@ -181,3 +181,7 @@ Flip candidates: items with at least 5 buyout listings where some units are pric
 - **Buy** buys out every cheap listing of the selected row and saves the resell price per item. After reopening the auction house, the first click re-checks the listings and the second buys.
 - **List all** (after collecting the mail) posts the bought items in your bags for 24h at the saved resell price (bid = buyout), only as many as you bought. It skips soulbound items and multi-item stacks of non-bulk items. Untested in-game; click again if throttling leaves some unlisted.
 - **Filter what I can afford** (default on) hides deals whose total cost exceeds your gold.
+
+## Ledger
+
+The **Ledger** tab logs every bid and buyout made from the Bid/Buyout tabs (what you paid) and every item sold with `/scrooge sellall` (what the vendor paid), with a summary of spent, sold-for, realized profit and what is still unsold. Sales are matched against what you bought using the average cost per item; items you did not buy through Scrooge are sold but not logged. Caveats: a bid is logged when placed, even if you are outbid later; Hot deals are not logged yet; the cost of a multi-item single auction assumes the price shown is per item.
