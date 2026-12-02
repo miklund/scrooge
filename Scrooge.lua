@@ -59,9 +59,20 @@ local function itemInfo(link)
   return nil
 end
 
+-- Items some vendors list a sell price for but will not actually buy (e.g. Blinding Powder).
+local NO_VENDOR = { [5530] = true }
+local REAGENT_CLASS = 5
+
+local function vendorWontBuy(id)
+  return id and (NO_VENDOR[id] or (ScroogeDB and ScroogeDB.noVendor and ScroogeDB.noVendor[id])) or false
+end
+
 local function vendorPrice(link)
   if not link then return nil end
+  local id = tonumber(tostring(link):match("item:(%d+)"))
+  if vendorWontBuy(id) then return nil end
   local t = itemInfo(link)
+  if t and t[12] == REAGENT_CLASS then return nil end
   return t and t[11]
 end
 
@@ -1224,7 +1235,7 @@ local function refreshLedger()
   end
   for _, st in pairs(stock) do openCost, openQty = openCost + st.cost, openQty + st.qty end
   w.summary:SetText("Spent: " .. coin(spent) .. "   Sold for: " .. coin(revenue) .. "   Realized profit: " ..
-    coin(profit) .. "\nNot yet sold: " .. openQty .. " items bought for " .. coin(openCost))
+    coin(profit) .. "\nStill in stock (not sold, not a loss): " .. openQty .. " items bought for " .. coin(openCost))
   w.log:Clear()
   for _, e in ipairs(log) do
     local when = date("%m-%d %H:%M", e.time)
@@ -1383,6 +1394,9 @@ ev:SetScript("OnEvent", function(self, e, a1, a2)
     if type(ScroogeLog) ~= "table" then ScroogeLog = {} end
     if type(ScroogeDB) ~= "table" then ScroogeDB = {} end
     nlog = 0
+    if type(ScroogeDB.stock) == "table" then
+      for id in pairs(NO_VENDOR) do ScroogeDB.stock[id] = nil end
+    end
     while ScroogeLog[nlog + 1] do nlog = nlog + 1 end
     buildUI()
     for _, name in ipairs(probeEvents) do
@@ -1498,6 +1512,13 @@ local function sellAll()
   for bag = 0, 4 do
     for slot = 1, (numSlots(bag) or 0) do
       local info = C.GetContainerItemInfo(bag, slot)
+      if info and info.hasNoValue and vendorPrice("item:" .. info.itemID) then
+        ScroogeDB.noVendor = ScroogeDB.noVendor or {}
+        ScroogeDB.noVendor[info.itemID] = true
+        stock[info.itemID] = nil
+        vendorCache[info.itemID] = nil
+        print("Scrooge: " .. info.hyperlink .. " has no vendor value, it will no longer show up as a deal")
+      end
       if info and not info.hasNoValue then
         local price = vendorPrice(info.hyperlink) or 0
         if price > 0 then
