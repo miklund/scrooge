@@ -774,6 +774,22 @@ local function buyDeal(kind, d, all)
   placeDeal(kind, d)
 end
 
+-- TEST ONLY (remove together with the "TEST" button hook in the list UI): fires PlaceBid for every
+-- buyout row of the same item and price as the selected row, from a single click, ignoring the throttle.
+local function testMultiBuy(d)
+  if not ahOpen() then print("Scrooge: open the auction house first"); return end
+  if d.commodity or not d.auctionId then print("Scrooge TEST: select a non-commodity row"); return end
+  local sent = 0
+  for _, r in ipairs(deals.buyout or {}) do
+    if not r.commodity and r.auctionId and r.session == ahSession and r.itemId == d.itemId and r.price == d.price then
+      C_AuctionHouse.PlaceBid(r.auctionId, r.price)
+      sent = sent + 1
+    end
+  end
+  lastPlace = GetTime()
+  print("Scrooge TEST: sent " .. sent .. " PlaceBid calls for " .. rowName(d) .. " in one click. Rows are not removed or recorded; check your bags and rescan.")
+end
+
 -- Auction IDs change when the AH is reopened, so find the same auction again before buying.
 local function onRecheckResults(key)
   local p = pendingBuy
@@ -1045,6 +1061,7 @@ local function createList(parent, kind, emptyText)
     end)
   end
   mkBtn("Find in AH", 95, 90, searchInAH)
+  if kind == "buyout" then mkBtn("TEST multi-buy", 415, 110, testMultiBuy) end -- TEST ONLY
   local clr = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
   clr:SetSize(70, 22)
   clr:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", kind == "hot" and 340 or 340, 2)
