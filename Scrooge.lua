@@ -830,7 +830,7 @@ local function onCommoditySearch(id)
   d.buyAllQty = qty
   ds.waitBuyAll = true
   ds.commodity = nil
-  print("Scrooge: " .. qty .. " x " .. rowName(d) .. " are below vendor (about " .. coin(spent) .. "). Click Buy all again to buy them.")
+  print("Scrooge: " .. qty .. " x " .. rowName(d) .. " are below vendor (about " .. coin(spent) .. "). Click Buyout again to buy them.")
   ui.dirty = true
 end
 
@@ -1038,13 +1038,13 @@ local function createList(parent, kind, emptyText)
     at:SetPoint("LEFT", af, "RIGHT", 0, 0)
     at:SetText("Filter what I can afford")
   end
-  if kind ~= "hot" then mkBtn(kind == "buyout" and "Buyout" or "Bid", 0, 90, function(d) buyDeal(kind, d) end) end
-  mkBtn("Find in AH", 95, 90, searchInAH)
-  if kind == "buyout" then
-    mkBtn("Buy all", 265, 70, function(d)
-      if d.commodity then buyDeal(kind, d, true) else buyDeal(kind, d) end
+  if kind ~= "hot" then
+    mkBtn(kind == "buyout" and "Buyout" or "Bid", 0, 90, function(d)
+      -- Bulk rows with more than one unit buy everything below vendor price
+      buyDeal(kind, d, kind == "buyout" and d.commodity and (d.available or 1) > 1)
     end)
   end
+  mkBtn("Find in AH", 95, 90, searchInAH)
   local clr = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
   clr:SetSize(70, 22)
   clr:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", kind == "hot" and 340 or 340, 2)

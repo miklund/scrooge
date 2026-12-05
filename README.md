@@ -160,9 +160,9 @@ With a vendor window open, sells every item in your bags (backpack and 4 bag slo
 
 Deals are sorted by return on the gold spent (profit divided by what the purchase costs), so a small cheap deal beats a bigger one that ties up your money. Deals costing more than the gold you currently have are listed last. The "Per 1g spent" column shows the profit you would make for every 1g invested in that deal. The order updates on refresh (rescan or buy to re-sort).
 
-**Buy all** (buyout tab) buys every available unit of a bulk row in one purchase, limited by the gold you have. If the average price is not below the vendor price, it is cancelled. On single-auction rows it buys that one auction.
+**Buyout** (buyout tab) on a bulk row with more than one unit buys every unit priced below vendor, limited by the gold you have. If the average price is not below the vendor price, it is cancelled. On single-auction rows, or bulk rows with one unit, it buys just that.
 
-The auction house only accepts purchases triggered directly by a click. So **Buy all** takes two clicks (first counts what is below vendor, second buys), and a row from an earlier AH visit needs one click to verify and another to buy.
+The auction house only accepts purchases triggered directly by a click. So a multi-unit bulk **Buyout** takes two clicks (first counts what is below vendor, second buys), and a row from an earlier AH visit needs one click to verify and another to buy.
 
 Buying a bulk row during a scan pauses the scan automatically and resumes it once the purchase finishes.
 
