@@ -111,7 +111,7 @@ How a scan works:
 1. A browse query for all items, then more results are requested until the list is complete.
 2. Vendor prices are looked up for every item. Items without a known vendor price (not cached, or unsellable) are skipped.
 3. Commodities are compared directly from the browse result's lowest unit price.
-4. Every other item is searched for its individual auctions (throttled, one at a time), lowest price relative to vendor price first (the likeliest deals). By default at most 1000 items are searched per scan; change this with `/scrooge max <number>`.
+4. Every other item is searched for its individual auctions (throttled, one at a time). Items you have bought before (the watchlist) go first, then the rest by lowest price relative to vendor price (the likeliest deals). By default at most 1000 items are searched per scan; change this with `/scrooge max <number>`. Every bid or buyout adds the item to the watchlist, and existing ledger purchases seed it the first time. Manage it with `/scrooge watch <item link or id>`, `/scrooge unwatch <item link or id>` and `/scrooge watchlist`.
 
 Prices: on this client `minBid`, `bidAmount` and `buyoutAmount` are **per item**, even for stacks (a stack of 6 shows the same price as a single item). The lists show price and vendor value per item, and profit is the per-item margin times the stack size. The bid assumption is not yet confirmed; the first stacked auction of a scan is written to the Debug log as `Stack sample`.
 
@@ -181,6 +181,10 @@ Flip candidates: items with at least 5 buyout listings where some units are pric
 - **Buy** buys out every cheap listing of the selected row and saves what you paid and the resell price per item on the **Resell** tab. After reopening the auction house, the first click re-checks the listings and the second buys.
 - **Resell tab**: after collecting the mail, open the auction house and click the item. The first time it is listed for 24h (bid = buyout) at the saved resell price. If it did not sell and you collect it from the mailbox again, click it again: Scrooge re-checks the market and lists at the current median buyout of the other listings (with a warning if that is below break-even) instead of the old price. Skips soulbound items and multi-item stacks of non-bulk items. **Remove** forgets an item once it is sold. Untested in-game.
 - **Filter what I can afford** (default on) hides deals whose total cost exceeds your gold.
+
+## Disenchant
+
+Gear (uncommon, rare and epic weapons and armor, item level up to 200) whose expected disenchant yield is worth more than its buyout. There is no extra scan button: every scan first searches the enchanting materials (dust, essences, shards, crystals) so the values use fresh prices, pricing each at the unit price where 10 units are available (falling back to the browse price, then the last saved price). The expected value is `sum(chance × average quantity × material price) × 0.95 (AH cut)`, using the tables at https://warcraft.wiki.gg/wiki/Disenchanting_tables. Item levels outside the table (for example 66-78 armor) and Cataclysm-and-later levels have no value, so they never appear. **DE value** is that expected value; hover a row for the materials, odds and prices. **Buyout** works like on the Buyout tab (the AH accepts one click per auction), and a bought auction disappears from both lists. Expected value is an average, so single items can disenchant worse. Untested in-game; material item IDs are from memory, so check the material names in the tooltip.
 
 ## Ledger
 

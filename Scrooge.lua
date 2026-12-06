@@ -251,7 +251,7 @@ local MAX_MORE_BROWSE = 40
 local SEARCH_TIMEOUT = 6
 -- Retail rule of thumb: the next bid must be at least 5% above the current bid.
 local BID_INCREMENT = 0.05
-local deals = { bid = {}, buyout = {}, hot = {} }
+local deals = { bid = {}, buyout = {}, hot = {}, de = {} }
 local ds = { active = false }
 local vendorCache = {}
 local refreshAll
@@ -328,6 +328,7 @@ local function sortDeals()
   table.sort(deals.bid, byProfit)
   table.sort(deals.buyout, byProfit)
   table.sort(deals.hot, byProfit)
+  table.sort(deals.de, byProfit)
 end
 
 local function finishDealScan(msg)
@@ -348,9 +349,9 @@ end
 local function startDealScan()
   if ds.active then return end
   if not ahOpen() then setStatus("Open the auction house first"); return end
-  deals = { bid = {}, buyout = {}, hot = {} }
+  deals = { bid = {}, buyout = {}, hot = {}, de = {} }
   ds = { active = true, phase = "browse", start = GetTime(), waitStart = GetTime(), moreRequests = 0,
-    searched = 0, timeouts = 0, skipped = 0 }
+    searched = 0, timeouts = 0, skipped = 0, matPrice = {}, matBrowse = {} }
   ui.dirty = true
   setStatus("Starting...")
   log("=== Deal scan started (max item searches: " .. maxSearches() .. ") ===")
@@ -364,8 +365,159 @@ local function beginItemData()
   log("Browse finished: " .. #ds.results .. " item groups")
 end
 
+----------------------------------------------------------------------
+-- Disenchanting: expected value of the materials an item breaks down into.
+-- Tables from https://warcraft.wiki.gg/wiki/Disenchanting_tables (levels up to 200; each row is
+-- lo, hi, then triples of material name, probability, average quantity).
+----------------------------------------------------------------------
+local AH_CUT = 0.05
+local MAT_DEPTH = 10 -- price a material at the unit price where this many units are available
+
+local M = {
+  strange = 10940, soul = 11083, vision = 11137, dream = 11176, illusion = 16204, arcane = 22445, infinite = 34054,
+  lmagic = 10938, gmagic = 10939, lastral = 10998, gastral = 11082, lmystic = 11134, gmystic = 11135,
+  lnether = 11174, gnether = 11175, leternal = 16202, geternal = 16203, lplanar = 22447, gplanar = 22446,
+  lcosmic = 34056, gcosmic = 34055,
+  sglimmer = 10978, lglimmer = 11084, sglowing = 11138, lglowing = 11139, sradiant = 11177, lradiant = 11178,
+  sbrilliant = 14343, lbrilliant = 14344, sprismatic = 22448, lprismatic = 22449, sdream = 34053, dreamshard = 34052,
+  nexus = 20725, void = 22450, abyss = 34057,
+}
+
+local function R(lo, hi, ...)
+  local row, a = { lo = lo, hi = hi }, { ... }
+  for i = 1, #a, 3 do row[#row + 1] = { M[a[i]], a[i + 1], a[i + 2] } end
+  return row
+end
+
+local DE_ARMOR = {
+  R(5, 15, "strange", .8, 1.5, "lmagic", .2, 1.5),
+  R(16, 20, "strange", .75, 2.5, "gmagic", .2, 1.5, "sglimmer", .05, 1),
+  R(21, 25, "strange", .75, 5, "lastral", .15, 1.5, "sglimmer", .1, 1),
+  R(26, 30, "soul", .75, 1.5, "gastral", .2, 1.5, "lglimmer", .05, 1),
+  R(31, 35, "soul", .75, 3.5, "lmystic", .2, 1.5, "sglowing", .05, 1),
+  R(36, 40, "vision", .75, 1.5, "gmystic", .2, 1.5, "lglowing", .05, 1),
+  R(41, 45, "vision", .75, 3.5, "lnether", .2, 1.5, "sradiant", .05, 1),
+  R(46, 50, "dream", .75, 1.5, "gnether", .2, 1.5, "lradiant", .05, 1),
+  R(51, 55, "dream", .75, 3.5, "leternal", .2, 1.5, "sbrilliant", .05, 1),
+  R(56, 60, "illusion", .75, 1.5, "geternal", .2, 1.5, "lbrilliant", .05, 1),
+  R(61, 65, "illusion", .75, 3.5, "geternal", .2, 2.5, "lbrilliant", .05, 1),
+  R(79, 79, "arcane", .75, 1.5, "lplanar", .22, 1.5, "sprismatic", .03, 1),
+  R(80, 99, "arcane", .75, 2.5, "lplanar", .22, 2.5, "sprismatic", .03, 1),
+  R(100, 120, "arcane", .75, 3.5, "gplanar", .22, 1.5, "lprismatic", .03, 1),
+  R(130, 151, "infinite", .75, 2.5, "lcosmic", .22, 1.5, "sdream", .03, 1),
+  R(152, 200, "infinite", .75, 5.5, "gcosmic", .22, 1.5, "dreamshard", .03, 1),
+}
+
+local DE_WEAPON = {
+  R(6, 15, "strange", .2, 1.5, "lmagic", .8, 1.5),
+  R(16, 20, "strange", .2, 2.5, "gmagic", .75, 1.5, "sglimmer", .05, 1),
+  R(21, 25, "strange", .15, 5, "lastral", .75, 1.5, "sglimmer", .1, 1),
+  R(26, 30, "soul", .2, 1.5, "gastral", .75, 1.5, "lglimmer", .05, 1),
+  R(31, 35, "soul", .2, 3.5, "lmystic", .75, 1.5, "sglowing", .05, 1),
+  R(36, 40, "vision", .2, 1.5, "gmystic", .75, 1.5, "lglowing", .05, 1),
+  R(41, 45, "vision", .2, 3.5, "lnether", .75, 1.5, "sradiant", .05, 1),
+  R(46, 50, "dream", .2, 1.5, "gnether", .75, 1.5, "lradiant", .05, 1),
+  R(51, 55, "dream", .22, 3.5, "leternal", .75, 1.5, "sbrilliant", .03, 1),
+  R(56, 60, "illusion", .22, 1.5, "geternal", .75, 1.5, "lbrilliant", .03, 1),
+  R(61, 65, "illusion", .22, 3.5, "geternal", .75, 2.5, "lbrilliant", .03, 1),
+  R(80, 99, "arcane", .22, 2.5, "lplanar", .75, 2.5, "sprismatic", .03, 1),
+  R(100, 120, "arcane", .22, 3.5, "gplanar", .75, 1.5, "lprismatic", .03, 1),
+  R(130, 151, "infinite", .22, 2.5, "lcosmic", .75, 1.5, "sdream", .03, 1),
+  R(152, 200, "infinite", .22, 5.5, "gcosmic", .75, 1.5, "dreamshard", .03, 1),
+}
+
+local DE_RARE = {
+  R(1, 25, "sglimmer", 1, 1), R(26, 30, "lglimmer", 1, 1), R(31, 35, "sglowing", 1, 1),
+  R(36, 40, "lglowing", 1, 1), R(41, 45, "sradiant", 1, 1), R(46, 50, "lradiant", 1, 1),
+  R(51, 55, "sbrilliant", 1, 1),
+  R(56, 65, "lbrilliant", .995, 1, "nexus", .005, 1),
+  R(66, 99, "sprismatic", .995, 1, "nexus", .005, 1),
+  R(100, 115, "lprismatic", .995, 1, "void", .005, 1),
+  R(130, 166, "sdream", 1, 1), R(167, 200, "dreamshard", 1, 1),
+}
+
+local DE_EPIC = {
+  R(40, 45, "sradiant", 1, 3), R(46, 50, "lradiant", 1, 3), R(51, 55, "sbrilliant", 1, 3),
+  R(56, 60, "nexus", 1, 1), R(61, 88, "nexus", 1, 1.5), R(90, 100, "void", 1, 1.5),
+  R(105, 164, "void", 1, 5 / 3), R(185, 199, "abyss", 1, 1.5), R(200, 284, "abyss", 1, 1),
+}
+
+local DE_MATERIAL_IDS = {}
+do
+  local seen = {}
+  for _, tbl in ipairs({ DE_ARMOR, DE_WEAPON, DE_RARE, DE_EPIC }) do
+    for _, row in ipairs(tbl) do
+      for _, e in ipairs(row) do
+        if not seen[e[1]] then seen[e[1]] = true; DE_MATERIAL_IDS[#DE_MATERIAL_IDS + 1] = e[1] end
+      end
+    end
+  end
+end
+
+local function matPriceOf(id)
+  local p = ds.matPrice and ds.matPrice[id]
+  if p == nil then p = ds.matBrowse and ds.matBrowse[id] end
+  if p == nil then p = ScroogeDB.matPrice and ScroogeDB.matPrice[id] end
+  return p or 0
+end
+
+-- Returns the list of { materialId, probability, averageQuantity } for gear, or nil if it cannot be disenchanted.
+local function deEntries(link)
+  local t = itemInfo(link)
+  if not t or not t[3] then return end
+  local quality, equipLoc, class = t[3], t[9], t[12]
+  if class ~= 2 and class ~= 4 then return end
+  if equipLoc == "INVTYPE_BODY" or equipLoc == "INVTYPE_TABARD" or equipLoc == "INVTYPE_TRINKET" then return end
+  local tbl
+  if quality == 4 then tbl = DE_EPIC
+  elseif quality == 3 then tbl = DE_RARE
+  elseif quality == 2 then tbl = class == 2 and DE_WEAPON or DE_ARMOR end
+  if not tbl then return end
+  local ilvl = t[4]
+  if C_Item and C_Item.GetDetailedItemLevelInfo then ilvl = C_Item.GetDetailedItemLevelInfo(link) or ilvl end
+  if not ilvl then return end
+  for _, row in ipairs(tbl) do
+    if ilvl >= row.lo and ilvl <= row.hi then
+      -- Epic weapons of item level 76-80 drop 2 crystals two thirds of the time.
+      if quality == 4 and class == 2 and ilvl >= 76 and ilvl <= 80 then
+        return { { row[1][1], 1, 5 / 3 } }
+      end
+      return row
+    end
+  end
+end
+
+local function deValue(entries)
+  local total = 0
+  for _, e in ipairs(entries) do total = total + e[2] * e[3] * matPriceOf(e[1]) end
+  return math.floor(total)
+end
+
+-- Items you have bought before. They are searched first so the maxSearches cap never drops them.
+local function watchlist()
+  if not ScroogeDB.watch then
+    ScroogeDB.watch = {}
+    for _, e in ipairs(ScroogeDB.ledger or {}) do
+      if e.kind ~= "sell" and e.id then ScroogeDB.watch[e.id] = true end
+    end
+  end
+  return ScroogeDB.watch
+end
+
 local function buildQueue()
   local queue = {}
+  local watch = watchlist()
+  local matSet = {}
+  for _, id in ipairs(DE_MATERIAL_IDS) do
+    matSet[id] = true
+    if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+  end
+  -- Prices from the browse list give a first estimate for ranking gear before the materials are searched.
+  for i = 1, #ds.results do
+    local r = ds.results[i]
+    local id = r.itemKey and r.itemKey.itemID
+    if id and matSet[id] and (r.minPrice or 0) > 0 then ds.matBrowse[id] = r.minPrice end
+  end
   for i = 1, #ds.results do
     local r = ds.results[i]
     local key = r.itemKey
@@ -383,20 +535,33 @@ local function buildQueue()
         -- The commodity status call misses some bulk items, so also keep anything stackable.
         local stackable = t and (t[8] or 1) > 1
         if not (ScroogeDB and ScroogeDB.commoditiesOnly) or stackable then
-          queue[#queue + 1] = { key = key, id = id, vendor = vendor, ratio = (r.minPrice or 0) / vendor }
+          local minPrice = r.minPrice or 0
+          local entries = deEntries("item:" .. id)
+          local deWorthy = entries and minPrice > 0 and minPrice < deValue(entries) * (1 - AH_CUT)
+          queue[#queue + 1] = { key = key, id = id, vendor = vendor, ratio = minPrice / vendor,
+            prio = watch[id] or deWorthy }
         end
       end
     else
       ds.skipped = ds.skipped + 1
     end
   end
-  -- Lowest price relative to vendor value first, so the likeliest deals are searched before the cap.
+  -- Watched and disenchant-worthy items first, then lowest price relative to vendor value,
+  -- so the likeliest deals are searched before the cap.
   table.sort(queue, function(a, b)
+    if (a.prio and true or false) ~= (b.prio and true or false) then return a.prio and true or false end
     if a.ratio ~= b.ratio then return a.ratio < b.ratio end
     return a.vendor > b.vendor
   end)
   local total = #queue
   while #queue > maxSearches() do queue[#queue] = nil end
+  -- Enchanting materials are searched before anything else so disenchant values use fresh prices.
+  local full = {}
+  for _, id in ipairs(DE_MATERIAL_IDS) do
+    full[#full + 1] = { key = C_AuctionHouse.MakeItemKey(id), id = id, vendor = 0, material = true }
+  end
+  for _, e in ipairs(queue) do full[#full + 1] = e end
+  queue = full
   ds.queue = queue
   ds.qi = 0
   ds.phase = "search"
@@ -412,7 +577,7 @@ local function sendSearch(key)
   C_AuctionHouse.SendSearchQuery(key, sorts, true)
 end
 
-local HOT_MIN_LISTINGS, HOT_CHEAP, AH_CUT = 5, 0.8, 0.05
+local HOT_MIN_LISTINGS, HOT_CHEAP = 5, 0.8
 
 -- Cheap listings far below the market median can be bought and relisted at the median.
 local function findHotDeal(entry, key, n)
@@ -451,6 +616,17 @@ local function findHotDeal(entry, key, n)
     auctions = picked, maxPrice = picked[#picked].price, totalCost = cost, session = ahSession })
 end
 
+local function addDisenchantDeal(entry, r, buyout, left)
+  local entries = deEntries(r.itemLink or ("item:" .. entry.id))
+  if not entries then return end
+  local value = math.floor(deValue(entries) * (1 - AH_CUT))
+  if value <= buyout then return end
+  local mats = {}
+  for _, e in ipairs(entries) do mats[#mats + 1] = { e[1], e[2], e[3], matPriceOf(e[1]) } end
+  addDeal("de", { itemId = entry.id, link = r.itemLink, qty = 1, price = buyout, vendorEach = value,
+    profit = value - buyout, timeLeft = left, auctionId = r.auctionID, key = entry.key, mats = mats })
+end
+
 local function processItemResults()
   local entry = ds.cur.entry
   local key = entry.key
@@ -480,6 +656,7 @@ local function processItemResults()
         addDeal("buyout", { itemId = entry.id, link = r.itemLink, qty = qty, price = buyout,
           vendorEach = vendor, profit = (vendor - buyout) * qty, timeLeft = left, auctionId = r.auctionID, key = entry.key })
       end
+      if buyout > 0 and qty == 1 and not entry.material then pcall(addDisenchantDeal, entry, r, buyout, left) end
     end
   end
   ds.cur = nil
@@ -503,6 +680,24 @@ end
 local function onCommodityResults(id)
   local cur = ds.cur
   if not cur or id ~= cur.entry.id then return end
+  if cur.entry.material then
+    local n = C_AuctionHouse.GetNumCommoditySearchResults(id) or 0
+    local units, price = 0, 0
+    for i = 1, n do
+      local r = C_AuctionHouse.GetCommoditySearchResultInfo(id, i)
+      if r then
+        price = r.unitPrice
+        units = units + (r.quantity or 0)
+        if units >= MAT_DEPTH then break end
+      end
+    end
+    ds.matPrice[id] = price
+    ScroogeDB.matPrice = ScroogeDB.matPrice or {}
+    if price > 0 then ScroogeDB.matPrice[id] = price end
+    ds.cur = nil
+    ds.searched = ds.searched + 1
+    return
+  end
   local info = C_AuctionHouse.GetCommoditySearchResultInfo(id, 1)
   if info and info.unitPrice and info.unitPrice < cur.entry.vendor then
     local avail = C_AuctionHouse.GetCommoditySearchResultsQuantity and C_AuctionHouse.GetCommoditySearchResultsQuantity(id) or 1
@@ -580,7 +775,7 @@ local function dsTick()
     local nxt = ds.queue[ds.qi + 1]
     if not nxt then
       finishDealScan("Done in " .. string.format("%.0f", now - ds.start) .. "s: " .. #deals.bid ..
-        " bid deals, " .. #deals.buyout .. " buyout deals (searched " .. ds.searched ..
+        " bid deals, " .. #deals.buyout .. " buyout deals, " .. #deals.de .. " disenchant deals (searched " .. ds.searched ..
         ", timeouts " .. ds.timeouts .. ", skipped " .. ds.skipped .. ")")
       return
     end
@@ -589,7 +784,7 @@ local function dsTick()
     ds.cur = { entry = nxt, sentAt = now, more = 0 }
     local t = itemInfo("item:" .. nxt.id)
     setStatus("Searching " .. ds.qi .. "/" .. #ds.queue .. ": " .. tostring(t and t[1] or nxt.id) ..
-      " (" .. #deals.bid .. " bid, " .. #deals.buyout .. " buyout deals)")
+      " (" .. #deals.bid .. " bid, " .. #deals.buyout .. " buyout, " .. #deals.de .. " DE deals)")
     sendSearch(nxt.key)
   end
 end
@@ -680,7 +875,8 @@ local function removeDeal(kind, d)
   for i = 1, #list do
     if list[i] == d then
       table.remove(list, i)
-      local ul = kind == "bid" and ui.bidList or (kind == "hot" and ui.hotList or ui.buyoutList)
+      local lists = { bid = ui.bidList, hot = ui.hotList, de = ui.deList, buyout = ui.buyoutList }
+      local ul = lists[kind]
       if ul and ul.selected == d then ul.selected = list[i] or list[i - 1] end
       break
     end
@@ -713,6 +909,7 @@ local function recordBuy(kind, d, qty, total)
   local st = stock[d.itemId] or { qty = 0, cost = 0 }
   st.qty, st.cost = st.qty + qty, st.cost + total
   stock[d.itemId] = st
+  watchlist()[d.itemId] = true
   ui.dirty = true
 end
 
@@ -728,6 +925,14 @@ local function placeDeal(kind, d)
   C_AuctionHouse.PlaceBid(d.auctionId, amount)
   recordBuy(kind, d, d.qty, amount * d.qty)
   removeDeal(kind, d)
+  if kind ~= "bid" then
+    -- The same auction can also be listed in the other buyout-priced list.
+    for _, k in ipairs({ "buyout", "de" }) do
+      for _, o in ipairs(deals[k]) do
+        if o ~= d and o.auctionId == d.auctionId and o.session == d.session then removeDeal(k, o); break end
+      end
+    end
+  end
   print("Scrooge: " .. what:lower() .. " sent for " .. rowName(d) .. " x" .. d.qty .. " at " .. coin(amount))
 end
 
@@ -786,7 +991,7 @@ local function onRecheckResults(key)
     if r and not r.containsOwnerItem and not (p.kind == "bid" and r.bidder and r.bidder == UnitGUID("player")) and (r.quantity or 1) == d.qty then
       local buyout, minBid = r.buyoutAmount or 0, r.minBid or 0
       local hit
-      if p.kind == "buyout" then hit = buyout == d.price
+      if p.kind ~= "bid" then hit = buyout == d.price
       else
         local b = r.bidAmount or 0
         local cost = minBid
@@ -998,7 +1203,11 @@ local function createList(parent, kind, emptyText)
     fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x + 2, 0)
     fs:SetWidth(c.w)
     fs:SetJustifyH("LEFT")
-    fs:SetText((kind == "hot" and c.key == "vendor") and "Resell each" or c.label)
+    local head = c.label
+    if c.key == "vendor" then
+      if kind == "hot" then head = "Resell each" elseif kind == "de" then head = "DE value" end
+    end
+    fs:SetText(head)
     if c.key == "profit" or c.key == "roi" then
       local hb = CreateFrame("Button", nil, parent)
       hb:SetAllPoints(fs)
@@ -1039,7 +1248,7 @@ local function createList(parent, kind, emptyText)
     at:SetText("Filter what I can afford")
   end
   if kind ~= "hot" then
-    mkBtn(kind == "buyout" and "Buyout" or "Bid", 0, 90, function(d)
+    mkBtn((kind == "buyout" or kind == "de") and "Buyout" or "Bid", 0, 90, function(d)
       -- Bulk rows with more than one unit buy everything below vendor price
       buyDeal(kind, d, kind == "buyout" and d.commodity and (d.available or 1) > 1)
     end)
@@ -1095,6 +1304,14 @@ local function getRow(list, i)
     if not d then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     pcall(GameTooltip.SetHyperlink, GameTooltip, d.link or ("item:" .. d.itemId))
+    if d.mats then
+      GameTooltip:AddLine(" ")
+      GameTooltip:AddLine("Disenchants into (current prices):")
+      for _, m in ipairs(d.mats) do
+        local t = itemInfo("item:" .. m[1])
+        GameTooltip:AddLine(string.format("%g%% %s x%.1f @ %s", m[2] * 100, t and t[1] or ("item:" .. m[1]), m[3], coin(m[4])), 1, 1, 1)
+      end
+    end
     GameTooltip:Show()
   end)
   row:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1254,15 +1471,17 @@ refreshAll = function()
   refreshList(ui.bidList)
   refreshList(ui.buyoutList)
   refreshList(ui.hotList)
+  refreshList(ui.deList)
   local nResell = refreshResell(ui.resellPanel)
   ui.tabs[1]:SetText("Bid deals (" .. #deals.bid .. ")")
   ui.tabs[2]:SetText("Buyout deals (" .. #deals.buyout .. ")")
   ui.tabs[3]:SetText("Hot deals (" .. #deals.hot .. ")")
-  ui.tabs[4]:SetText("Resell (" .. nResell .. ")")
+  ui.tabs[4]:SetText("Disenchant (" .. #deals.de .. ")")
+  ui.tabs[5]:SetText("Resell (" .. nResell .. ")")
 end
 
 local function selectTab(n)
-  for i = 1, 6 do
+  for i = 1, 7 do
     if i == n then
       ui.panels[i]:Show()
       ui.tabs[i]:Disable()
@@ -1278,7 +1497,7 @@ local function buildUI()
   local f
   if ok then f = frame else f = CreateFrame("Frame", "ScroogeFrame", UIParent) end
   ui.frame = f
-  f:SetWidth(700)
+  f:SetWidth(790)
   f:SetHeight(520)
   f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
   f:SetFrameStrata("DIALOG")
@@ -1330,8 +1549,8 @@ local function buildUI()
   ui.status:SetText("Open the auction house and press Scan AH.")
 
   ui.tabs, ui.panels = {}, {}
-  local labels = { "Bid deals (0)", "Buyout deals (0)", "Hot deals (0)", "Resell (0)", "Ledger", "Debug" }
-  for i = 1, 6 do
+  local labels = { "Bid deals (0)", "Buyout deals (0)", "Hot deals (0)", "Disenchant (0)", "Resell (0)", "Ledger", "Debug" }
+  for i = 1, 7 do
     ui.tabs[i] = makeButton(labels[i], 20 + (i - 1) * 110, -70, function() selectTab(i) end, f, 106)
     local p = CreateFrame("Frame", nil, f)
     p:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -102)
@@ -1342,8 +1561,9 @@ local function buildUI()
   ui.bidList = createList(ui.panels[1], "bid", "No bid deals yet. Items whose next bid is below the vendor price appear here.")
   ui.buyoutList = createList(ui.panels[2], "buyout", "No buyout deals yet. Items whose buyout is below the vendor price appear here.")
   ui.hotList = createList(ui.panels[3], "hot", "No hot deals yet. Items with cheap listings that could be resold for more appear here.")
-  ui.resellPanel = createResellPanel(ui.panels[4])
-  local lp = ui.panels[5]
+  ui.deList = createList(ui.panels[4], "de", "No disenchant deals yet. Gear whose materials are worth more than its buyout appears here.")
+  ui.resellPanel = createResellPanel(ui.panels[5])
+  local lp = ui.panels[6]
   local summary = lp:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
   summary:SetPoint("TOPLEFT", lp, "TOPLEFT", 0, 0)
   summary:SetJustifyH("LEFT")
@@ -1359,7 +1579,7 @@ local function buildUI()
     if delta > 0 then self:ScrollUp() else self:ScrollDown() end
   end)
   ui.ledger = { summary = summary, log = lg }
-  ui.debugPanel = ui.panels[6]
+  ui.debugPanel = ui.panels[7]
   buildDebugPanel()
   selectTab(1)
   f:Hide()
@@ -1556,9 +1776,27 @@ SlashCmdList["SCROOGE"] = function(msg)
     return
   end
   if msg == "sellall" then sellAll(); return end
+  local _, _, wcmd, warg = string.find(msg, "^(%a+)%s*(.*)")
+  if wcmd == "watch" or wcmd == "unwatch" then
+    local id = tonumber(string.match(warg, "item:(%d+)") or warg)
+    if not id then print("Scrooge: usage: /scrooge " .. wcmd .. " [item link or item id]"); return end
+    watchlist()[id] = wcmd == "watch" or nil
+    print("Scrooge: " .. (wcmd == "watch" and "watching " or "no longer watching ") .. "item " .. id)
+    return
+  end
+  if msg == "watchlist" then
+    local n = 0
+    for id in pairs(watchlist()) do
+      n = n + 1
+      local t = itemInfo("item:" .. id)
+      print("Scrooge: watching " .. id .. " " .. tostring(t and t[2] or t and t[1] or ""))
+    end
+    print("Scrooge: " .. n .. " watched items (searched first in every scan)")
+    return
+  end
   if msg == "debug" then
     ui.frame:Show()
-    ui.selectTab(6)
+    ui.selectTab(7)
     return
   end
   if ui.frame:IsShown() then ui.frame:Hide() else ui.frame:Show(); ui.dirty = true end
