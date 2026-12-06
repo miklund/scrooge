@@ -518,12 +518,16 @@ local function buildQueue()
     local id = r.itemKey and r.itemKey.itemID
     if id and matSet[id] and (r.minPrice or 0) > 0 then ds.matBrowse[id] = r.minPrice end
   end
+  local money = GetMoney() or 0
+  ds.tooExpensive = 0
   for i = 1, #ds.results do
     local r = ds.results[i]
     local key = r.itemKey
     local id = key and key.itemID
     local vendor = id and id > 0 and vendorCache[id]
-    if vendor and vendor > 0 then
+    if (r.minPrice or 0) > money then
+      ds.tooExpensive = ds.tooExpensive + 1
+    elseif vendor and vendor > 0 then
       if isCommodity(key) then
         local unit = r.minPrice
         if unit and unit > 0 and unit < vendor then
@@ -566,7 +570,7 @@ local function buildQueue()
   ds.qi = 0
   ds.phase = "search"
   log("Item groups: " .. #ds.results .. ", to search: " .. #queue .. " of " .. total ..
-    ", skipped (no vendor price/uncached): " .. ds.skipped)
+    ", skipped (no vendor price/uncached): " .. ds.skipped .. ", too expensive: " .. ds.tooExpensive)
 end
 
 local function sendSearch(key)
