@@ -371,7 +371,8 @@ end
 -- lo, hi, then triples of material name, probability, average quantity).
 ----------------------------------------------------------------------
 local AH_CUT = 0.05
-local MAT_DEPTH = 10 -- price a material at the unit price where this many units are available
+local MAT_MIN_UNITS = 5 -- materials with fewer listed units are treated as having no reliable market
+local DE_SAFETY = 0.8 -- haircut for undercutting, slow sales and prices dropping as you sell several
 
 local M = {
   strange = 10940, soul = 11083, vision = 11137, dream = 11176, illusion = 16204, arcane = 22445, infinite = 34054,
@@ -457,7 +458,6 @@ end
 local function matPriceOf(id)
   local p = ds.matPrice and ds.matPrice[id]
   if p == nil then p = ds.matBrowse and ds.matBrowse[id] end
-  if p == nil then p = ScroogeDB.matPrice and ScroogeDB.matPrice[id] end
   return p or 0
 end
 
@@ -490,7 +490,7 @@ end
 local function deValue(entries)
   local total = 0
   for _, e in ipairs(entries) do total = total + e[2] * e[3] * matPriceOf(e[1]) end
-  return math.floor(total)
+  return math.floor(total * DE_SAFETY)
 end
 
 -- Items you have bought before. They are searched first so the maxSearches cap never drops them.
@@ -686,18 +686,17 @@ local function onCommodityResults(id)
   if not cur or id ~= cur.entry.id then return end
   if cur.entry.material then
     local n = C_AuctionHouse.GetNumCommoditySearchResults(id) or 0
+    -- Price at the cheapest listing, which is what you must match to sell. A thin market is not trusted.
     local units, price = 0, 0
     for i = 1, n do
       local r = C_AuctionHouse.GetCommoditySearchResultInfo(id, i)
       if r then
-        price = r.unitPrice
+        if price == 0 then price = r.unitPrice or 0 end
         units = units + (r.quantity or 0)
-        if units >= MAT_DEPTH then break end
       end
     end
+    if units < MAT_MIN_UNITS then price = 0 end
     ds.matPrice[id] = price
-    ScroogeDB.matPrice = ScroogeDB.matPrice or {}
-    if price > 0 then ScroogeDB.matPrice[id] = price end
     ds.cur = nil
     ds.searched = ds.searched + 1
     return
