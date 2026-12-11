@@ -186,6 +186,15 @@ Flip candidates: items with at least 5 buyout listings where some units are pric
 
 Gear (uncommon, rare and epic weapons and armor, item level up to 200) whose expected disenchant yield is worth more than its buyout. There is no extra scan button: every scan first searches the enchanting materials (dust, essences, shards, crystals) so the values use fresh prices, pricing each at the unit price where 10 units are available (falling back to the browse price, then the last saved price). The expected value is `sum(chance × average quantity × material price) × 0.95 (AH cut)`, using the tables at https://warcraft.wiki.gg/wiki/Disenchanting_tables. Item levels outside the table (for example 66-78 armor) and Cataclysm-and-later levels have no value, so they never appear. **DE value** is that expected value; hover a row for the materials, odds and prices. **Buyout** works like on the Buyout tab (the AH accepts one click per auction), and a bought auction disappears from both lists. Expected value is an average, so single items can disenchant worse. Untested in-game; material item IDs are from memory, so check the material names in the tooltip.
 
+## Disenchant data
+
+Collects statistics on what disenchanting gives, without feeding them into the Disenchant tab yet.
+
+- Make a macro: `/scrooge de` then `/click ScroogeDEButton` (or press **Disenchant next** in the data window). Disenchanting is a protected action, so it takes one click per item: spam the macro and each click disenchants the next item in the bags. Loot is read when the loot window opens and logged. Auto loot is recommended.
+- `/scrooge de` shows how many items are ready and which is next. `/scrooge de max 3` also allows rare items (default is 2, uncommon only; 4 allows epics). Only weapons and armor are touched.
+- `/scrooge destats` opens the data window on **Statistics**: items grouped by the item level row of the disenchant tables, per material how often it dropped and the average quantity, next to the table's value. `/scrooge delog` opens the **Log** with every disenchant.
+- The raw log is `ScroogeDB.deLog` (item id, item level, required level, quality, class, subclass, equip slot and the materials received). Statistics are rebuilt from it each time, so the grouping can change once we know what really decides the result.
+
 ## Ledger
 
 The **Ledger** tab logs every bid and buyout made from the Bid/Buyout tabs (what you paid) and every item sold with `/scrooge sellall` (what the vendor paid), with a summary of spent, sold-for, realized profit and what is still unsold. Sales are matched against what you bought using the average cost per item; items you did not buy through Scrooge are sold but not logged. Caveats: a bid is logged when placed, even if you are outbid later; Hot deals are not logged yet; the cost of a multi-item single auction assumes the price shown is per item.

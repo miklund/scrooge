@@ -461,30 +461,37 @@ local function matPriceOf(id)
   return p or 0
 end
 
--- Returns the list of { materialId, probability, averageQuantity } for gear, or nil if it cannot be disenchanted.
-local function deEntries(link)
-  local t = itemInfo(link)
-  if not t or not t[3] then return end
-  local quality, equipLoc, class = t[3], t[9], t[12]
+-- Finds the disenchant table row for an item from its properties. Returns the row, a label for the
+-- group it belongs to and a sort key, or nothing when the item cannot be disenchanted or no row covers it.
+local function deLookupBy(quality, class, equipLoc, ilvl)
   if class ~= 2 and class ~= 4 then return end
   if equipLoc == "INVTYPE_BODY" or equipLoc == "INVTYPE_TABARD" or equipLoc == "INVTYPE_TRINKET" then return end
-  local tbl
-  if quality == 4 then tbl = DE_EPIC
-  elseif quality == 3 then tbl = DE_RARE
-  elseif quality == 2 then tbl = class == 2 and DE_WEAPON or DE_ARMOR end
-  if not tbl then return end
-  local ilvl = t[4]
-  if C_Item and C_Item.GetDetailedItemLevelInfo then ilvl = C_Item.GetDetailedItemLevelInfo(link) or ilvl end
-  if not ilvl then return end
+  local tbl, name, order
+  if quality == 4 then tbl, name, order = DE_EPIC, "Epic", 4
+  elseif quality == 3 then tbl, name, order = DE_RARE, "Rare", 3
+  elseif quality == 2 then
+    if class == 2 then tbl, name, order = DE_WEAPON, "Uncommon weapon", 2
+    else tbl, name, order = DE_ARMOR, "Uncommon armor", 1 end
+  end
+  if not tbl or not ilvl then return end
   for _, row in ipairs(tbl) do
     if ilvl >= row.lo and ilvl <= row.hi then
       -- Epic weapons of item level 76-80 drop 2 crystals two thirds of the time.
       if quality == 4 and class == 2 and ilvl >= 76 and ilvl <= 80 then
-        return { { row[1][1], 1, 5 / 3 } }
+        return { lo = 76, hi = 80, { row[1][1], 1, 5 / 3 } }, "Epic weapon 76-80", 5
       end
-      return row
+      return row, name .. " " .. row.lo .. "-" .. row.hi, order
     end
   end
+end
+
+-- Returns the list of { materialId, probability, averageQuantity } for gear, or nil if it cannot be disenchanted.
+local function deEntries(link)
+  local t = itemInfo(link)
+  if not t or not t[3] then return end
+  local ilvl = t[4]
+  if C_Item and C_Item.GetDetailedItemLevelInfo then ilvl = C_Item.GetDetailedItemLevelInfo(link) or ilvl end
+  return (deLookupBy(t[3], t[12], t[9], ilvl))
 end
 
 local function deValue(entries)
@@ -1589,6 +1596,290 @@ local function buildUI()
 end
 
 ----------------------------------------------------------------------
+-- Disenchant data collection: disenchants gear from the bags one item per click, records what
+-- each item gave in ScroogeDB.deLog, and aggregates statistics from that log.
+-- Disenchanting is a protected action, so it needs one hardware click per item (a macro
+-- running /click ScroogeDEButton). An addon cannot loop it by itself.
+----------------------------------------------------------------------
+local DE_SPELL = 13262
+local deCmd = {}
+
+do
+  local deFrame, deButton
+  local deView = "stats"
+  local deNext, deClicked, deCur
+
+  local function spellName()
+    local n
+    if C_Spell and C_Spell.GetSpellInfo then
+      local i = C_Spell.GetSpellInfo(DE_SPELL)
+      n = type(i) == "table" and i.name or i
+    elseif GetSpellInfo then
+      n = GetSpellInfo(DE_SPELL)
+    end
+    return n or "Disenchant"
+  end
+
+  local function matName(id)
+    local t = itemInfo("item:" .. id)
+    if t and t[1] then return t[1] end
+    if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+    return "item:" .. id
+  end
+
+  local function itemFields(link)
+    local t = itemInfo(link)
+    if not t or not t[3] then return end
+    local ilvl = t[4]
+    if C_Item and C_Item.GetDetailedItemLevelInfo then ilvl = C_Item.GetDetailedItemLevelInfo(link) or ilvl end
+    return { id = tonumber(link:match("item:(%d+)")), link = link, name = t[1], quality = t[3], ilvl = ilvl,
+      reqLevel = t[5], class = t[12], subclass = t[13], equipLoc = t[9] }
+  end
+
+  -- First disenchantable item in the bags (up to the chosen quality) and how many there are.
+  local function findNext()
+    local C = C_Container
+    local maxQ = (ScroogeDB and ScroogeDB.deMaxQuality) or 2
+    local first, count
+    count = 0
+    for bag = 0, 4 do
+      for slot = 1, (C.GetContainerNumSlots(bag) or 0) do
+        local info = C.GetContainerItemInfo(bag, slot)
+        if info and info.hyperlink and not info.isLocked then
+          local f = itemFields(info.hyperlink)
+          if f and f.quality >= 2 and f.quality <= maxQ and (f.class == 2 or f.class == 4)
+              and f.equipLoc ~= "INVTYPE_BODY" and f.equipLoc ~= "INVTYPE_TABARD" and f.equipLoc ~= "INVTYPE_TRINKET" then
+            count = count + 1
+            if not first then f.bag, f.slot = bag, slot; first = f end
+          end
+        end
+      end
+    end
+    return first, count
+  end
+
+  local refreshView
+
+  local function refreshNext(quiet)
+    if InCombatLockdown() or deCur or (deClicked and GetTime() - deClicked.t < 1.5) then return end
+    local item, count = findNext()
+    deNext = item
+    if item then
+      deButton:SetAttribute("type", "spell")
+      deButton:SetAttribute("spell", spellName())
+      deButton:SetAttribute("target-bag", item.bag)
+      deButton:SetAttribute("target-slot", item.slot)
+    else
+      deButton:SetAttribute("type", nil)
+    end
+    if deFrame.status then
+      deFrame.status:SetText(item and (count .. " item(s) ready, next: " .. item.link) or "No items to disenchant in the bags (up to quality " ..
+        ((ScroogeDB and ScroogeDB.deMaxQuality) or 2) .. ").")
+    end
+    if not quiet then
+      print("Scrooge: " .. (item and (count .. " item(s) ready to disenchant, next " .. item.link) or "nothing to disenchant in the bags") ..
+        ". Use a macro with /click ScroogeDEButton.")
+    end
+  end
+
+  local function record(loot)
+    ScroogeDB.deLog = ScroogeDB.deLog or {}
+    local f = deCur.item
+    local entry = { time = time(), id = f.id, name = f.name, link = f.link, ilvl = f.ilvl, reqLevel = f.reqLevel,
+      quality = f.quality, class = f.class, subclass = f.subclass, equipLoc = f.equipLoc, loot = loot }
+    table.insert(ScroogeDB.deLog, entry)
+    return entry
+  end
+
+  local function onLoot()
+    if not deCur then return end
+    local byId, loot = {}, {}
+    for i = 1, (GetNumLootItems() or 0) do
+      local link = GetLootSlotLink(i)
+      local id = link and tonumber(link:match("item:(%d+)"))
+      if id then
+        local _, _, qty = GetLootSlotInfo(i)
+        if not byId[id] then byId[id] = { id = id, qty = 0 }; loot[#loot + 1] = byId[id] end
+        byId[id].qty = byId[id].qty + (qty or 1)
+      end
+    end
+    local entry = record(loot)
+    local parts = {}
+    for _, l in ipairs(loot) do parts[#parts + 1] = l.qty .. " x " .. matName(l.id) end
+    print("Scrooge: " .. entry.link .. " (ilvl " .. tostring(entry.ilvl) .. ") gave " ..
+      (#parts > 0 and table.concat(parts, ", ") or "nothing") .. ". Disenchants logged: " .. #ScroogeDB.deLog)
+    deCur = nil
+    refreshNext(true)
+    refreshView()
+  end
+
+  -- Groups the log by the table row each item belongs to and compares what dropped to the table.
+  local function statLines()
+    local groups, list = {}, {}
+    for _, e in ipairs(ScroogeDB.deLog or {}) do
+      local row, label, order = deLookupBy(e.quality, e.class, e.equipLoc, e.ilvl)
+      if not label then
+        label = "No table row: " .. (e.class == 2 and "weapon" or "armor") .. " quality " .. tostring(e.quality) .. " ilvl " .. tostring(e.ilvl)
+        order = 99
+      end
+      local g = groups[label]
+      if not g then
+        g = { label = label, row = row, order = order, lo = row and row.lo or e.ilvl or 0, n = 0, mats = {} }
+        groups[label] = g
+        list[#list + 1] = g
+      end
+      g.n = g.n + 1
+      for _, l in ipairs(e.loot or {}) do
+        local m = g.mats[l.id]
+        if not m then m = { seen = 0, total = 0, min = l.qty, max = l.qty }; g.mats[l.id] = m end
+        m.seen, m.total = m.seen + 1, m.total + l.qty
+        if l.qty < m.min then m.min = l.qty end
+        if l.qty > m.max then m.max = l.qty end
+      end
+    end
+    table.sort(list, function(a, b)
+      if a.order ~= b.order then return a.order < b.order end
+      return a.lo < b.lo
+    end)
+    local lines = {}
+    for _, g in ipairs(list) do
+      lines[#lines + 1] = "|cffffd100" .. g.label .. "|r   " .. g.n .. " disenchant(s)"
+      local ids, expected = {}, {}
+      for id in pairs(g.mats) do ids[#ids + 1] = id end
+      for _, ex in ipairs(g.row or {}) do
+        expected[ex[1]] = ex
+        if not g.mats[ex[1]] then ids[#ids + 1] = ex[1] end
+      end
+      table.sort(ids, function(a, b)
+        local sa, sb = g.mats[a] and g.mats[a].seen or 0, g.mats[b] and g.mats[b].seen or 0
+        if sa ~= sb then return sa > sb end
+        return a < b
+      end)
+      for _, id in ipairs(ids) do
+        local m, ex = g.mats[id], expected[id]
+        local seen = m and m.seen or 0
+        local txt = "    " .. matName(id) .. ": in " .. seen .. "/" .. g.n .. " (" .. math.floor(seen * 100 / g.n + 0.5) .. "%)"
+        if ex then txt = txt .. ", table " .. math.floor(ex[2] * 100 + 0.5) .. "%" end
+        if m then
+          txt = txt .. "; qty avg " .. string.format("%.2f", m.total / m.seen) .. " (" .. m.min .. "-" .. m.max .. ")"
+        end
+        if ex then txt = txt .. ", table " .. string.format("%.2f", ex[3]) end
+        lines[#lines + 1] = txt
+      end
+    end
+    return lines
+  end
+
+  local function logLines()
+    local lines = {}
+    for _, e in ipairs(ScroogeDB.deLog or {}) do
+      local parts = {}
+      for _, l in ipairs(e.loot or {}) do parts[#parts + 1] = l.qty .. " x " .. matName(l.id) end
+      lines[#lines + 1] = date("%m-%d %H:%M", e.time) .. "  " .. tostring(e.link or e.name) .. "  ilvl " .. tostring(e.ilvl) ..
+        " q" .. tostring(e.quality) .. " " .. tostring(e.equipLoc) .. "  ->  " .. (#parts > 0 and table.concat(parts, ", ") or "nothing")
+    end
+    return lines
+  end
+
+  refreshView = function()
+    if not deFrame or not deFrame:IsShown() or not ScroogeDB then return end
+    local lines = deView == "log" and logLines() or statLines()
+    deFrame.text:Clear()
+    if #lines == 0 then deFrame.text:AddMessage("No disenchants recorded yet.") end
+    for _, l in ipairs(lines) do deFrame.text:AddMessage(l) end
+    deFrame.text:ScrollToBottom()
+    deFrame.count:SetText(#(ScroogeDB.deLog or {}) .. " disenchants logged")
+  end
+
+  local function build()
+    deFrame = CreateFrame("Frame", "ScroogeDEFrame", UIParent, "BackdropTemplate")
+    deFrame:SetSize(760, 480)
+    deFrame:SetPoint("CENTER", UIParent, "CENTER", 40, 0)
+    deFrame:SetFrameStrata("DIALOG")
+    deFrame:SetMovable(true)
+    deFrame:EnableMouse(true)
+    deFrame:RegisterForDrag("LeftButton")
+    deFrame:SetScript("OnDragStart", function(f) f:StartMoving() end)
+    deFrame:SetScript("OnDragStop", function(f) f:StopMovingOrSizing() end)
+    deFrame:SetBackdrop({
+      bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+      edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+      tile = true, tileSize = 32, edgeSize = 32,
+      insets = { left = 11, right = 12, top = 12, bottom = 11 },
+    })
+    local title = deFrame:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    title:SetPoint("TOP", deFrame, "TOP", 0, -16)
+    title:SetText("Scrooge disenchant data")
+    local close = CreateFrame("Button", nil, deFrame, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", deFrame, "TOPRIGHT", -6, -6)
+    makeButton("Statistics", 20, -38, function() deView = "stats"; refreshView() end, deFrame, 90)
+    makeButton("Log", 115, -38, function() deView = "log"; refreshView() end, deFrame, 70)
+    deButton = CreateFrame("Button", "ScroogeDEButton", deFrame, "SecureActionButtonTemplate,UIPanelButtonTemplate")
+    deButton:SetSize(150, 24)
+    deButton:SetPoint("TOPLEFT", deFrame, "TOPLEFT", 200, -38)
+    deButton:SetText("Disenchant next")
+    deButton:RegisterForClicks("AnyUp")
+    deButton:SetScript("PreClick", function()
+      if not deCur then deClicked = deNext and { t = GetTime(), item = deNext } end
+    end)
+    deFrame.count = deFrame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    deFrame.count:SetPoint("TOPLEFT", deFrame, "TOPLEFT", 365, -44)
+    deFrame.status = deFrame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    deFrame.status:SetPoint("TOPLEFT", deFrame, "TOPLEFT", 22, -68)
+    local t = CreateFrame("ScrollingMessageFrame", nil, deFrame)
+    t:SetPoint("TOPLEFT", deFrame, "TOPLEFT", 20, -88)
+    t:SetPoint("BOTTOMRIGHT", deFrame, "BOTTOMRIGHT", -20, 20)
+    t:SetFontObject(GameFontHighlightSmall)
+    t:SetJustifyH("LEFT")
+    t:SetMaxLines(5000)
+    t:SetFading(false)
+    t:EnableMouseWheel(true)
+    t:SetScript("OnMouseWheel", function(self, delta)
+      if delta > 0 then self:ScrollUp() else self:ScrollDown() end
+    end)
+    deFrame.text = t
+    deFrame:SetScript("OnShow", function() refreshNext(true); refreshView() end)
+    deFrame:Hide()
+  end
+  build()
+
+  local dev = CreateFrame("Frame")
+  for _, name in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "LOOT_OPENED",
+      "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED" }) do
+    pcall(dev.RegisterEvent, dev, name)
+  end
+  dev:SetScript("OnEvent", function(_, e, unit, guid, spellId)
+    if not ScroogeDB then return end
+    if e == "LOOT_OPENED" then
+      local ok, err = pcall(onLoot)
+      if not ok then print("Scrooge: could not record disenchant: " .. tostring(err)); deCur = nil end
+    elseif e == "UNIT_SPELLCAST_START" then
+      if unit == "player" and spellId == DE_SPELL and deClicked and GetTime() - deClicked.t < 3 then
+        deCur = { item = deClicked.item, guid = guid, t = GetTime() }
+        deClicked = nil
+      end
+    elseif e == "UNIT_SPELLCAST_INTERRUPTED" or e == "UNIT_SPELLCAST_FAILED" then
+      if unit == "player" and deCur and guid == deCur.guid then deCur = nil; refreshNext(true) end
+    else
+      if deCur and GetTime() - deCur.t > 15 then deCur = nil end
+      refreshNext(true)
+    end
+  end)
+
+  function deCmd.run() refreshNext(false) end
+  function deCmd.show(view)
+    deView = view
+    deFrame:Show()
+    refreshView()
+  end
+  function deCmd.maxQuality(q)
+    ScroogeDB.deMaxQuality = q
+    print("Scrooge: disenchant will take items up to quality " .. q .. " (2 uncommon, 3 rare, 4 epic)")
+    refreshNext(true)
+  end
+end
+
+----------------------------------------------------------------------
 -- Events and slash command
 ----------------------------------------------------------------------
 
@@ -1779,6 +2070,10 @@ SlashCmdList["SCROOGE"] = function(msg)
     return
   end
   if msg == "sellall" then sellAll(); return end
+  if msg == "de" then deCmd.run(); return end
+  if msg == "destats" or msg == "delog" then deCmd.show(msg == "delog" and "log" or "stats"); return end
+  local _, _, dq = string.find(msg, "^de%s+max%s+([234])")
+  if dq then deCmd.maxQuality(tonumber(dq)); return end
   local _, _, wcmd, warg = string.find(msg, "^(%a+)%s*(.*)")
   if wcmd == "watch" or wcmd == "unwatch" then
     local id = tonumber(string.match(warg, "item:(%d+)") or warg)
