@@ -933,6 +933,19 @@ local function placeDeal(kind, d)
   lastPlace = GetTime()
   lastPlaced = { kind = kind, d = d }
   C_AuctionHouse.PlaceBid(d.auctionId, amount)
+  -- Non-stackable items are grouped by price: qty is the number of identical auctions, and one
+  -- click only buys one of them. Keep the row with one less and re-verify before the next buy.
+  local stackSize = select(8, GetItemInfo(d.itemId))
+  if kind ~= "bid" and d.qty > 1 and stackSize == 1 then
+    recordBuy(kind, d, 1, amount)
+    d.qty = d.qty - 1
+    d.profit = (d.vendorEach - d.price) * d.qty
+    d.session = nil
+    ui.dirty = true
+    print("Scrooge: buy out sent for " .. rowName(d) .. " x1 at " .. coin(amount) .. ", " .. d.qty ..
+      " left. Click Buyout to verify the next one, then again to buy it.")
+    return
+  end
   recordBuy(kind, d, d.qty, amount * d.qty)
   removeDeal(kind, d)
   if kind ~= "bid" then
