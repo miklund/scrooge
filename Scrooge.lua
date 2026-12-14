@@ -935,8 +935,8 @@ local function placeDeal(kind, d)
   C_AuctionHouse.PlaceBid(d.auctionId, amount)
   -- Non-stackable items are grouped by price: qty is the number of identical auctions, and one
   -- click only buys one of them. Keep the row with one less and re-verify before the next buy.
-  local stackSize = select(8, GetItemInfo(d.itemId))
-  if kind ~= "bid" and d.qty > 1 and stackSize == 1 then
+  local info = (kind ~= "bid" and d.qty > 1) and itemInfo("item:" .. d.itemId)
+  if info and info[8] == 1 then
     recordBuy(kind, d, 1, amount)
     d.qty = d.qty - 1
     d.profit = (d.vendorEach - d.price) * d.qty
