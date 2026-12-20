@@ -1829,13 +1829,16 @@ do
     deButton:SetSize(150, 24)
     deButton:SetPoint("TOPLEFT", deFrame, "TOPLEFT", 200, -38)
     deButton:SetText("Disenchant next")
-    deButton:RegisterForClicks("AnyUp", "AnyDown")
+    deButton:RegisterForClicks("AnyUp")
+    -- A plain "/click ScroogeDEButton" is an up-click; with the default useOnKeyDown the button ignores it.
+    deButton:SetAttribute("useOnKeyDown", false)
     deButton:SetScript("PreClick", function()
       -- Bag contents may not have been cached when the attributes were last set, so rebuild them first.
       if not InCombatLockdown() and not deCur then refreshNext(true) end
       if not deNext then print("Scrooge: nothing to disenchant in the bags (quality limit " ..
         ((ScroogeDB and ScroogeDB.deMaxQuality) or 2) .. ")") end
       if not deCur then deClicked = deNext and { t = GetTime(), item = deNext } end
+      if deNext then print("Scrooge: disenchanting " .. deNext.link) end
     end)
     deFrame.count = deFrame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     deFrame.count:SetPoint("TOPLEFT", deFrame, "TOPLEFT", 365, -44)
