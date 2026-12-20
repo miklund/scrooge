@@ -1678,10 +1678,8 @@ do
     local item, count = findNext()
     deNext = item
     if item then
-      deButton:SetAttribute("type", "spell")
-      deButton:SetAttribute("spell", spellName())
-      deButton:SetAttribute("target-bag", item.bag)
-      deButton:SetAttribute("target-slot", item.slot)
+      deButton:SetAttribute("type", "macro")
+      deButton:SetAttribute("macrotext", "/cast " .. spellName() .. "\n/use " .. item.bag .. " " .. item.slot)
     else
       deButton:SetAttribute("type", nil)
     end
@@ -1831,8 +1829,12 @@ do
     deButton:SetSize(150, 24)
     deButton:SetPoint("TOPLEFT", deFrame, "TOPLEFT", 200, -38)
     deButton:SetText("Disenchant next")
-    deButton:RegisterForClicks("AnyUp")
+    deButton:RegisterForClicks("AnyUp", "AnyDown")
     deButton:SetScript("PreClick", function()
+      -- Bag contents may not have been cached when the attributes were last set, so rebuild them first.
+      if not InCombatLockdown() and not deCur then refreshNext(true) end
+      if not deNext then print("Scrooge: nothing to disenchant in the bags (quality limit " ..
+        ((ScroogeDB and ScroogeDB.deMaxQuality) or 2) .. ")") end
       if not deCur then deClicked = deNext and { t = GetTime(), item = deNext } end
     end)
     deFrame.count = deFrame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
