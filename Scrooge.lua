@@ -1838,7 +1838,8 @@ do
       if not deNext then print("Scrooge: nothing to disenchant in the bags (quality limit " ..
         ((ScroogeDB and ScroogeDB.deMaxQuality) or 2) .. ")") end
       if not deCur then deClicked = deNext and { t = GetTime(), item = deNext } end
-      if deNext then print("Scrooge: disenchanting " .. deNext.link) end
+      if deNext then print("Scrooge: disenchanting " .. deNext.link .. " (" ..
+        tostring(deButton:GetAttribute("macrotext")):gsub("\n", " | ") .. ")") end
     end)
     deFrame.count = deFrame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     deFrame.count:SetPoint("TOPLEFT", deFrame, "TOPLEFT", 365, -44)
