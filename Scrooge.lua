@@ -1678,8 +1678,15 @@ do
     local item, count = findNext()
     deNext = item
     if item then
-      deButton:SetAttribute("type", "macro")
-      deButton:SetAttribute("macrotext", "/cast " .. spellName() .. "\n/use " .. item.bag .. " " .. item.slot)
+      if ScroogeDB and ScroogeDB.deMacro then
+        deButton:SetAttribute("type", "macro")
+        deButton:SetAttribute("macrotext", "/cast " .. spellName() .. "\n/use " .. item.bag .. " " .. item.slot)
+      else
+        deButton:SetAttribute("type", "spell")
+        deButton:SetAttribute("spell", spellName())
+        deButton:SetAttribute("target-bag", item.bag)
+        deButton:SetAttribute("target-slot", item.slot)
+      end
     else
       deButton:SetAttribute("type", nil)
     end
@@ -1838,8 +1845,9 @@ do
       if not deNext then print("Scrooge: nothing to disenchant in the bags (quality limit " ..
         ((ScroogeDB and ScroogeDB.deMaxQuality) or 2) .. ")") end
       if not deCur then deClicked = deNext and { t = GetTime(), item = deNext } end
-      if deNext then print("Scrooge: disenchanting " .. deNext.link .. " (" ..
-        tostring(deButton:GetAttribute("macrotext")):gsub("\n", " | ") .. ")") end
+      if deNext then print("Scrooge: disenchanting " .. deNext.link .. " (" .. tostring(deButton:GetAttribute("type")) ..
+        " " .. tostring(deButton:GetAttribute("spell")) .. " bag " .. tostring(deButton:GetAttribute("target-bag")) ..
+        " slot " .. tostring(deButton:GetAttribute("target-slot")) .. ")") end
     end)
     deFrame.count = deFrame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     deFrame.count:SetPoint("TOPLEFT", deFrame, "TOPLEFT", 365, -44)
@@ -1886,6 +1894,11 @@ do
   end)
 
   function deCmd.run() refreshNext(false) end
+  function deCmd.toggleMode()
+    ScroogeDB.deMacro = not ScroogeDB.deMacro
+    print("Scrooge: disenchant button now uses " .. (ScroogeDB.deMacro and "a /cast + /use macro" or "the spell with a bag target"))
+    refreshNext(true)
+  end
   function deCmd.show(view)
     deView = view
     deFrame:Show()
@@ -2090,6 +2103,7 @@ SlashCmdList["SCROOGE"] = function(msg)
   end
   if msg == "sellall" then sellAll(); return end
   if msg == "de" then deCmd.run(); return end
+  if msg == "de mode" then deCmd.toggleMode(); return end
   if msg == "destats" or msg == "delog" then deCmd.show(msg == "delog" and "log" or "stats"); return end
   local _, _, dq = string.find(msg, "^de%s+max%s+([234])")
   if dq then deCmd.maxQuality(tonumber(dq)); return end
