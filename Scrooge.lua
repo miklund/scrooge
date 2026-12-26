@@ -554,17 +554,22 @@ local function buildQueue()
           local entries = deEntries("item:" .. id)
           local deWorthy = entries and minPrice > 0 and minPrice < deValue(entries) * (1 - AH_CUT)
           queue[#queue + 1] = { key = key, id = id, vendor = vendor, ratio = minPrice / vendor,
-            prio = watch[id] or deWorthy, consumable = t and t[12] == CONSUMABLE_CLASS }
+            watched = watch[id], vendorDeal = minPrice > 0 and minPrice < vendor,
+            bulk = stackable or (t and t[12] == CONSUMABLE_CLASS), deWorthy = deWorthy }
         end
       end
     else
       ds.skipped = ds.skipped + 1
     end
   end
-  -- Watched and disenchant-worthy items first, then consumables; rank each group by price.
+  -- Vendor opportunities must not sit behind speculative disenchant candidates.
   table.sort(queue, function(a, b)
-    if (a.prio and true or false) ~= (b.prio and true or false) then return a.prio and true or false end
-    if (a.consumable and true or false) ~= (b.consumable and true or false) then return a.consumable and true or false end
+    if (a.watched and true or false) ~= (b.watched and true or false) then return a.watched and true or false end
+    if a.vendorDeal ~= b.vendorDeal then return a.vendorDeal end
+    if (a.bulk and true or false) ~= (b.bulk and true or false) then return a.bulk and true or false end
+    if not a.vendorDeal and (a.deWorthy and true or false) ~= (b.deWorthy and true or false) then
+      return a.deWorthy and true or false
+    end
     if a.ratio ~= b.ratio then return a.ratio < b.ratio end
     return a.vendor > b.vendor
   end)
@@ -573,7 +578,9 @@ local function buildQueue()
   -- Enchanting materials are searched before anything else so disenchant values use fresh prices.
   local full = {}
   for _, id in ipairs(DE_MATERIAL_IDS) do
-    full[#full + 1] = { key = C_AuctionHouse.MakeItemKey(id), id = id, vendor = 0, material = true }
+    if ds.matBrowse[id] then
+      full[#full + 1] = { key = C_AuctionHouse.MakeItemKey(id), id = id, vendor = 0, material = true }
+    end
   end
   for _, e in ipairs(queue) do full[#full + 1] = e end
   queue = full

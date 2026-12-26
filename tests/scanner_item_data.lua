@@ -16,7 +16,7 @@ end
 SlashCmdList = {}
 ScroogeDB, ScroogeLog = {}, {}
 date = os.date
-local now, loaded, classes, messages = 0, {}, {}, {}
+local now, loaded, classes, stackSizes, messages = 0, {}, {}, {}, {}
 function GetTime() return now end
 function GetMoney() return 10000 end
 function UnitGUID() return "player" end
@@ -24,7 +24,7 @@ function print(message) messages[#messages + 1] = message end
 C_Item = {
   GetItemInfo = function(link)
     local id = tonumber(link:match("item:(%d+)"))
-    if loaded[id] then return "item", link, 2, 10, 1, "", "", 1, "", "", 100, classes[id] or 4 end
+    if loaded[id] then return "item", link, 2, 10, 1, "", "", stackSizes[id] or 1, "", "", 100, classes[id] or 4 end
   end,
   RequestLoadItemDataByID = function() end,
 }
@@ -56,7 +56,7 @@ local deals = upvalue(upvalue(processResults, "addDeal"), "deals")
 local function reset(count)
   for key in pairs(ds) do ds[key] = nil end
   for key in pairs(vendorCache) do vendorCache[key] = nil end
-  loaded, classes, messages, now = {}, {}, {}, 0
+  loaded, classes, stackSizes, messages, now = {}, {}, {}, {}, 0
   ds.phase, ds.waitStart, ds.lastItemProgress, ds.nextCheck = "itemdata", 0, 0, 0
   ds.results, ds.matPrice, ds.matBrowse, ds.skipped, ds.searched = {}, {}, {}, 0, 0
   for id = 1, count do
@@ -80,7 +80,7 @@ assert(ds.phase == "search" and ds.skipped == 0, "late-loaded items should enter
 assert(ds.queue[#ds.queue - 1].id == 1 and ds.queue[#ds.queue].id == 2 or
   ds.queue[#ds.queue - 1].id == 2 and ds.queue[#ds.queue].id == 1)
 tick()
-assert(ds.status:match("enchanting material"), "material searches should be identified")
+assert(not ds.cur.entry.material, "absent enchanting materials should not delay item searches")
 ds.cur = { entry = ds.queue[#ds.queue] }
 processResults()
 assert(#deals.bid == 1 and #deals.buyout == 1, "late-loaded items should produce deals")
@@ -114,3 +114,38 @@ local last = #ds.queue
 assert(ds.queue[last - 2].id == 3, "watched items should remain first")
 assert(ds.queue[last - 1].id == 4 and ds.queue[last].id == 2,
   "consumables should be prioritized and ordered by price before the search cap")
+
+reset(0)
+ScroogeDB.watch, ScroogeDB.maxSearches = {}, 3
+local candidates = {
+  { id = 1, price = 99, class = 2 },
+  { id = 4473, price = 80, class = 15, stack = 20 },
+  { id = 4238, price = 90, class = 1 },
+  { id = 2, price = 120, class = 2 },
+  { id = 3, price = 150, class = 0 },
+  { id = 10940, price = 1000, class = 7 },
+}
+for _, candidate in ipairs(candidates) do
+  loaded[candidate.id], classes[candidate.id], stackSizes[candidate.id] = true, candidate.class, candidate.stack
+  ds.results[#ds.results + 1] = { itemKey = { itemID = candidate.id }, minPrice = candidate.price }
+end
+tick()
+assert(#ds.queue == 4 and ds.queue[1].material and ds.queue[1].id == 10940,
+  "only enchanting materials present in browse results should precede vendor candidates")
+assert(ds.queue[2].id == 4473 and ds.queue[3].id == 4238 and ds.queue[4].id == 1,
+  "raptor teeth and bags below vendor should precede speculative gear and overpriced consumables")
+local onEvent = upvalue(frames[#frames].scripts.OnEvent, "dsOnEvent")
+C_AuctionHouse.GetItemSearchResultInfo = function(key)
+  return { itemLink = "item:" .. key.itemID, auctionID = key.itemID, quantity = key.itemID == 4473 and 20 or 1,
+    minBid = 0, buyoutAmount = key.itemID == 4473 and 80 or 90 }
+end
+local before = #deals.buyout
+ds.cur = { entry = ds.queue[2], more = 0 }
+onEvent("ITEM_SEARCH_RESULTS_UPDATED", ds.cur.entry.key)
+ds.cur = { entry = ds.queue[3], more = 0 }
+onEvent("ITEM_SEARCH_RESULTS_UPDATED", ds.cur.entry.key)
+assert(#deals.buyout == before + 2, "both named vendor opportunities should appear as buyout deals")
+assert(deals.buyout[before + 1].qty == 20 and deals.buyout[before + 1].profit == 400,
+  "stacked teeth should retain per-item pricing and whole-stack profit")
+assert(deals.buyout[before + 2].itemId == 4238 and deals.buyout[before + 2].profit == 10,
+  "Linen Bags below vendor should not be filtered out")
