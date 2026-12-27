@@ -61,7 +61,6 @@ end
 
 -- Items some vendors list a sell price for but will not actually buy (e.g. Blinding Powder).
 local NO_VENDOR = { [5530] = true }
-local CONSUMABLE_CLASS = 0
 local REAGENT_CLASS = 5
 
 local function vendorWontBuy(id)
@@ -250,8 +249,6 @@ end
 local MAX_ROWS = 300
 local MAX_MORE_BROWSE = 40
 local SEARCH_TIMEOUT = 6
-local ITEM_DATA_IDLE_TIMEOUT = 30
-local ITEM_DATA_MAX_WAIT = 120
 -- Retail rule of thumb: the next bid must be at least 5% above the current bid.
 local BID_INCREMENT = 0.05
 local deals = { bid = {}, buyout = {}, hot = {}, de = {} }
@@ -364,7 +361,6 @@ local function beginItemData()
   ds.results = C_AuctionHouse.GetBrowseResults() or {}
   ds.phase = "itemdata"
   ds.waitStart = GetTime()
-  ds.lastItemProgress = ds.waitStart
   ds.nextCheck = 0
   log("Browse finished: " .. #ds.results .. " item groups")
 end
@@ -554,22 +550,17 @@ local function buildQueue()
           local entries = deEntries("item:" .. id)
           local deWorthy = entries and minPrice > 0 and minPrice < deValue(entries) * (1 - AH_CUT)
           queue[#queue + 1] = { key = key, id = id, vendor = vendor, ratio = minPrice / vendor,
-            watched = watch[id], vendorDeal = minPrice > 0 and minPrice < vendor,
-            bulk = stackable or (t and t[12] == CONSUMABLE_CLASS), deWorthy = deWorthy }
+            prio = watch[id] or deWorthy }
         end
       end
     else
       ds.skipped = ds.skipped + 1
     end
   end
-  -- Vendor opportunities must not sit behind speculative disenchant candidates.
+  -- Watched and disenchant-worthy items first, then lowest price relative to vendor value,
+  -- so the likeliest deals are searched before the cap.
   table.sort(queue, function(a, b)
-    if (a.watched and true or false) ~= (b.watched and true or false) then return a.watched and true or false end
-    if a.vendorDeal ~= b.vendorDeal then return a.vendorDeal end
-    if (a.bulk and true or false) ~= (b.bulk and true or false) then return a.bulk and true or false end
-    if not a.vendorDeal and (a.deWorthy and true or false) ~= (b.deWorthy and true or false) then
-      return a.deWorthy and true or false
-    end
+    if (a.prio and true or false) ~= (b.prio and true or false) then return a.prio and true or false end
     if a.ratio ~= b.ratio then return a.ratio < b.ratio end
     return a.vendor > b.vendor
   end)
@@ -578,9 +569,7 @@ local function buildQueue()
   -- Enchanting materials are searched before anything else so disenchant values use fresh prices.
   local full = {}
   for _, id in ipairs(DE_MATERIAL_IDS) do
-    if ds.matBrowse[id] then
-      full[#full + 1] = { key = C_AuctionHouse.MakeItemKey(id), id = id, vendor = 0, material = true }
-    end
+    full[#full + 1] = { key = C_AuctionHouse.MakeItemKey(id), id = id, vendor = 0, material = true }
   end
   for _, e in ipairs(queue) do full[#full + 1] = e end
   queue = full
@@ -775,17 +764,7 @@ local function dsTick()
       local id = key and key.itemID
       if id and id > 0 and vendorById(id) == nil then unknown = unknown + 1 end
     end
-    if not ds.bestUnknown or unknown < ds.bestUnknown then
-      ds.bestUnknown = unknown
-      ds.lastItemProgress = now
-    end
-    if unknown == 0 or now - ds.lastItemProgress >= ITEM_DATA_IDLE_TIMEOUT or
-        now - ds.waitStart >= ITEM_DATA_MAX_WAIT then
-      if unknown > 0 then
-        local warning = unknown .. " item groups still have uncached data and will be skipped; try another scan."
-        log("WARNING: " .. warning)
-        print("Scrooge: " .. warning)
-      end
+    if unknown == 0 or now - ds.waitStart > 8 then
       buildQueue()
     else
       setStatus("Loading item data (" .. unknown .. " left)...")
@@ -814,8 +793,7 @@ local function dsTick()
     ds.qi = ds.qi + 1
     ds.cur = { entry = nxt, sentAt = now, more = 0 }
     local t = itemInfo("item:" .. nxt.id)
-    setStatus("Searching " .. ds.qi .. "/" .. #ds.queue .. (nxt.material and " (enchanting material): " or ": ") ..
-      tostring(t and t[1] or nxt.id) ..
+    setStatus("Searching " .. ds.qi .. "/" .. #ds.queue .. ": " .. tostring(t and t[1] or nxt.id) ..
       " (" .. #deals.bid .. " bid, " .. #deals.buyout .. " buyout, " .. #deals.de .. " DE deals)")
     sendSearch(nxt.key)
   end
