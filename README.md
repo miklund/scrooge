@@ -186,6 +186,8 @@ Flip candidates: items with at least 5 buyout listings where some units are pric
 
 Gear (uncommon, rare and epic weapons and armor, item level up to 200) whose expected disenchant yield is worth more than its buyout. There is no extra scan button: every scan first searches the enchanting materials (dust, essences, shards, crystals) so the values use fresh prices, pricing each at the unit price where 10 units are available (falling back to the browse price, then the last saved price). The expected value is `sum(chance × average quantity × material price) × 0.95 (AH cut)`, using the tables at https://warcraft.wiki.gg/wiki/Disenchanting_tables. Item levels outside the table (for example 66-78 armor) and Cataclysm-and-later levels have no value, so they never appear. **DE value** is that expected value; hover a row for the materials, odds and prices. **Buyout** works like on the Buyout tab (the AH accepts one click per auction), and a bought auction disappears from both lists. Expected value is an average, so single items can disenchant worse. Untested in-game; material item IDs are from memory, so check the material names in the tooltip.
 
+Known non-disenchantable items, including enchanter-made wands such as Lesser Magic Wand, are excluded from both the tab and the bag disenchant button. The exception list may not be exhaustive; verify unfamiliar items before buying.
+
 ## Disenchant data
 
 Collects statistics on what disenchanting gives, without feeding them into the Disenchant tab yet.

@@ -461,6 +461,21 @@ local function matPriceOf(id)
   return p or 0
 end
 
+-- Known items with no disenchant result, including enchanter-made wands.
+local NO_DISENCHANT = {
+  [11287] = true, [11288] = true, [11289] = true, [11290] = true,
+  [20406] = true, [20407] = true, [20408] = true,
+  [247789] = true, [249144] = true, [249234] = true, [249232] = true,
+  [249237] = true, [249385] = true, [260806] = true,
+}
+
+local function canDisenchant(id, quality, class, equipLoc)
+  if not id or NO_DISENCHANT[id] then return false end
+  if not quality or quality < 2 or quality > 4 then return false end
+  if class ~= 2 and class ~= 4 then return false end
+  return equipLoc ~= "INVTYPE_BODY" and equipLoc ~= "INVTYPE_TABARD" and equipLoc ~= "INVTYPE_TRINKET"
+end
+
 -- Finds the disenchant table row for an item from its properties. Returns the row, a label for the
 -- group it belongs to and a sort key, or nothing when the item cannot be disenchanted or no row covers it.
 local function deLookupBy(quality, class, equipLoc, ilvl)
@@ -488,7 +503,8 @@ end
 -- Returns the list of { materialId, probability, averageQuantity } for gear, or nil if it cannot be disenchanted.
 local function deEntries(link)
   local t = itemInfo(link)
-  if not t or not t[3] then return end
+  local id = link and tonumber(tostring(link):match("item:(%d+)"))
+  if not t or not canDisenchant(id, t[3], t[12], t[9]) then return end
   local ilvl = t[4]
   if C_Item and C_Item.GetDetailedItemLevelInfo then ilvl = C_Item.GetDetailedItemLevelInfo(link) or ilvl end
   return (deLookupBy(t[3], t[12], t[9], ilvl))
@@ -1647,8 +1663,7 @@ do
         local info = C.GetContainerItemInfo(bag, slot)
         if info and info.hyperlink and not info.isLocked then
           local f = itemFields(info.hyperlink)
-          if f and f.quality >= 2 and f.quality <= maxQ and (f.class == 2 or f.class == 4)
-              and f.equipLoc ~= "INVTYPE_BODY" and f.equipLoc ~= "INVTYPE_TABARD" and f.equipLoc ~= "INVTYPE_TRINKET" then
+          if f and f.quality <= maxQ and canDisenchant(f.id, f.quality, f.class, f.equipLoc) then
             count = count + 1
             if not first then f.bag, f.slot = bag, slot; first = f end
           end
